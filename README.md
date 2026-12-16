@@ -139,12 +139,19 @@ The output file is copied to a FAT32 USB stick with its name unchanged and insta
 | `tools/media_fixes_shim.c` | library loaded into the unit's media player for the format fixes |
 | `tools/albumart/` | album art library |
 | `tools/homebrew/` | launcher, key tap, environment dump |
-| `tools/emu/` | scripts for testing in the rcd330-fw emulator |
+| `tools/emu/` | scripts for testing in the rcd330-fw emulator (fork, see Credits) |
 | `docs/` | description of each mechanism, with addresses and test results |
 
 ## Credits
 
-The emulator, and much of what is known about this unit, come from [dmaniaa/rcd330-fw](https://github.com/dmaniaa/rcd330-fw). The emulator scripts in `tools/emu/` expect a checkout of that project.
+The emulator, and much of what is known about this unit, come from [dmaniaa/rcd330-fw](https://github.com/dmaniaa/rcd330-fw).
+
+The emulator scripts in `tools/emu/` expect a checkout of the fork [ergosteur/rcd330-fw](https://github.com/ergosteur/rcd330-fw), by default at `~/github/rcd330-fw` (`RCD330_FW` overrides the path). The fork is upstream plus two things the scripts depend on and upstream does not have:
+
+- `tools/emu_overlay.sh`, which replaces or adds files in the emulator root filesystem. `tools/emu/capture.sh` calls it on every run.
+- A fix in `hal_gpio_shim` for a crash of `opt/pss` at boot, submitted upstream as [pull request 3](https://github.com/dmaniaa/rcd330-fw/pull/3) and not merged at the time of writing.
+
+The patcher, the wizard and the build scripts do not use the emulator.
 
 The add-ons use [stb](https://github.com/nothings/stb) (`stb_image.h`, `stb_truetype.h`), musl libc, and glyphs from IBM Plex Mono as a fallback font. Notices are in `tools/licenses/`.
 
