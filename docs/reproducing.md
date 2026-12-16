@@ -130,6 +130,13 @@ still loading (a timing difference of that run; the launcher binary is identical
 builds). The 0.19.3 layout has not been on the unit. `rcd330_patcher.py` prints the
 `patchelf` version it used and a note when it is not 0.18.0 (`PATCHELF_TESTED`).
 
+**v0.1.1** (same day) carries the changes made after v0.1.0 was cut: the `patchelf`
+version note in the patcher, the corrected `QUICKSTART.txt`, the README changes. The
+built add-ons are unchanged (`extracted/prebuilt.json` is identical in both zips), and
+5.9.9.41 rebuilt from the v0.1.1 zip has the same SHA-256 as the one built from v0.1.0,
+so the two firmware builds above stand for both releases. Zip SHA-256 `6e1e2a5a…`. The
+release notes of both versions are written in the impersonal style of the README.
+
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh
