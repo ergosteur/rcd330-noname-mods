@@ -36,6 +36,16 @@ top of it. This one portable script does the whole job.
 
 ## Usage
 
+If you would rather answer questions than read options, run the wizard. It checks
+your tools, inspects the stock file, asks which patches to add, fetches and builds what
+they need and runs the patcher for you (Linux, macOS or WSL):
+
+```sh
+python3 wizard.py STOCK.tar
+```
+
+The patcher itself:
+
 ```sh
 # NA band plan only, minimal package (flashes just the VIP):
 python3 rcd330_patcher.py STOCK.tar --tuner

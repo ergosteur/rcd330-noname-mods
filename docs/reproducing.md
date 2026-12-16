@@ -16,6 +16,29 @@ few inputs fetched or supplied; each is listed here with how to get it.
 | Emulator | separate repo | `ergosteur/rcd330-fw` fork, see below |
 | Test audio, SD images (`test-media/`) | no | your own files + `tools/emu/make_sd.sh` |
 
+## 0. The wizard (all of the below in one command)
+
+```sh
+python3 tools/wizard.py <stock.tar> [--out-dir DIR] [--ssh HOST] [--yes]
+```
+
+`tools/wizard.py` is a question-and-answer wrapper for people who do not want to read
+the rest of this page. It adds nothing of its own: it checks the tools (`patchelf`,
+`curl`, `ar`, `tar`, `sha256sum`, `zig`), inspects the input (the same byte checks the
+patcher makes, done up front so a patched or foreign file is explained instead of
+failing half way), asks about each patch, runs the fetch and build scripts below for
+whatever the chosen patches still need (a build is redone when its source is newer than
+its output), then runs `rcd330_patcher.py --full` and prints the command it used. An
+option whose tools are missing, or whose target file is not stock, is shown as not
+available with the reason. `--ssh HOST` is passed to the three build scripts; `--yes`
+takes every default (music formats and album art on, band plan and launcher off).
+
+Checked 2026-12-16 in a fresh export of the public tree: with every patch chosen it
+fetched the stb headers, built the three libraries and the launcher over SSH, and the
+package it wrote had the same 3505 files as build 5.9.9.39, byte-identical except
+`opt/stdplus.ini` (the version stamp). Not exercised through the wizard: the Debian
+download step (the libraries were already in place) and a local `zig`.
+
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh

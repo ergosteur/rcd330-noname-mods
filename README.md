@@ -34,7 +34,15 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 
 ## Quick start
 
-You need Python 3, `patchelf`, `curl`, `ar`, and for the add-ons a `zig` compiler. Full steps are in [docs/reproducing.md](docs/reproducing.md).
+You need Python 3, `patchelf`, `curl`, `ar`, and for most of the add-ons a `zig` compiler. Linux, macOS or WSL.
+
+The easy way is the wizard. It checks your tools, looks at your stock file, asks which patches you want, fetches and builds what they need, and writes the update file:
+
+```sh
+python3 tools/wizard.py std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar
+```
+
+The same thing by hand, with full steps in [docs/reproducing.md](docs/reproducing.md):
 
 ```sh
 # media libraries and add-ons (only needed for the options that use them)
