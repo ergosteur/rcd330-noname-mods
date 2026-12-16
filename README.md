@@ -34,10 +34,11 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 
 ## Quick start
 
-You need Python 3, `patchelf`, and for the add-ons a `zig` compiler. Full steps are in [docs/reproducing.md](docs/reproducing.md).
+You need Python 3, `patchelf`, `curl`, `ar`, and for the add-ons a `zig` compiler. Full steps are in [docs/reproducing.md](docs/reproducing.md).
 
 ```sh
 # media libraries and add-ons (only needed for the options that use them)
+tools/fetch_gst_dropins.sh      # three Debian wheezy libraries, checked by SHA-256
 tools/build_shim.sh
 tools/homebrew/fetch_stb.sh
 tools/homebrew/build.sh
