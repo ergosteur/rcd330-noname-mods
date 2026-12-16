@@ -198,6 +198,35 @@ def check_tools(ssh_host):
 # --------------------------------------------------------------------------
 # Firmware file
 # --------------------------------------------------------------------------
+# SHA-256 of the files used for development and all tests. Reported for reference
+# only: the patcher checks the bytes of the components it changes, not these.
+REFERENCE_SHA256 = {
+    "2f1c0b325b488f6ba2679c69138df8113700b343f84483469b68de915ee7a2d6":
+        "std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar",
+    "9d8c8b2888ab0726dfef971a9a4cdb859524ed43bb8653da0acc9547f3ff8a02":
+        "std_plus_pss-6.5inch_Korea_font_patch.tar",
+}
+
+
+def sha256_big(path):
+    h = hashlib.sha256()
+    with open(str(path), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def report_reference(path, indent="  "):
+    digest = sha256_big(path)
+    name = REFERENCE_SHA256.get(digest)
+    if name:
+        print("%sSHA-256 %s... matches the reference file %s" % (indent, digest[:16], name))
+    else:
+        print("%sSHA-256 %s... is not one of the reference files (not an error; the "
+              "contents are checked next)" % (indent, digest[:16]))
+    return digest
+
+
 def bytes_match(data, patches):
     return all(bytes(data[o:o + len(orig)]) == orig for o, orig, _ in patches)
 
@@ -244,6 +273,7 @@ def inspect_firmware(path):
                      and bool(vip) and P.md5_12(vip) == P.VIP_STOCK_MD5[:12]
                      and P.md5_12(media) == P.MEDIA_STOCK_MD5[:12])
 
+    report_reference(path)
     print("  Software number %s, AP version %s" % (info["sw_ver"] or "?", info["ap_ver"] or "?"))
     if info["known"]:
         ok("this is the stock build the patches were made for")
@@ -411,6 +441,7 @@ def choose(info, have):
         try:
             n = len(P.load_font_ttfs(str(p)))
             print("    Found %d font files." % n)
+            report_reference(p, "    ")
             sel["font"] = p.resolve()
             break
         except (SystemExit, OSError, tarfile.TarError) as e:

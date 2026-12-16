@@ -83,9 +83,20 @@ The builds tested on the unit were made with `patchelf` 0.18.0. Other versions (
 | Input | Source |
 |---|---|
 | Stock update file, e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar` (about 220 MB) | supplied by the user |
-| Korea font patch package, for `--font` only | supplied by the user |
+| Korea font patch package `std_plus_pss-6.5inch_Korea_font_patch.tar` (about 8.6 MB), for `--font` only | supplied by the user |
 | Three Debian wheezy armel libraries (about 3 MB) | in the release zip, or `tools/fetch_gst_dropins.sh` |
 | `stb_image.h`, `stb_truetype.h` | `tools/homebrew/fetch_stb.sh`; needed only to build the add-ons |
+
+Reference files, as used for development and all tests:
+
+| File | Size (bytes) | SHA-256 | MD5 |
+|---|---|---|---|
+| `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar` | 223361024 | `2f1c0b325b488f6ba2679c69138df8113700b343f84483469b68de915ee7a2d6` | `9abf91b22d47f34d7b6d22740a21c57e` |
+| `std_plus_pss-6.5inch_Korea_font_patch.tar` | 8612864 | `9d8c8b2888ab0726dfef971a9a4cdb859524ed43bb8653da0acc9547f3ff8a02` | `c15cc34fa27e528a1d0adb003060f761` |
+
+The font package contains three fonts, `FZHT_GB18030.ttf`, `VWThesis MQB Light.ttf` and `VWThesis MQB Regular.ttf`; `--font` installs all `.ttf` files found in the package given.
+
+The hashes are for reference. The patcher does not require them: it verifies the bytes of the components it changes (`vipImage.bin`, `opt/media`, `opt/hmi`), so a stock package of the same build with a different archive hash is accepted. The wizard reports whether a file matches the reference.
 
 All downloads are pinned by SHA-256. The Debian packages are fetched from archive.debian.org, then snapshot.debian.org, then the `third-party-debian-1` release of this repository, which also holds the matching source packages.
 

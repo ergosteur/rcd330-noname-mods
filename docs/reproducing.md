@@ -9,7 +9,7 @@ few inputs fetched or supplied; each is listed here with how to get it.
 | Thing | In git? | How to get it |
 |---|---|---|
 | Patcher, shim source, harness, docs | yes | this repo |
-| Stock firmware `.tar` (e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar`) and the Korea font patch tar | no | supplied by the user; any path |
+| Stock firmware `.tar` (e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar`) and the Korea font patch tar | no | supplied by the user; any path. Reference files: `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar`, 223361024 bytes, sha256 `2f1c0b325b488f6ba2679c69138df8113700b343f84483469b68de915ee7a2d6`; `std_plus_pss-6.5inch_Korea_font_patch.tar`, 8612864 bytes, sha256 `9d8c8b2888ab0726dfef971a9a4cdb859524ed43bb8653da0acc9547f3ff8a02` (three fonts: `FZHT_GB18030.ttf`, `VWThesis MQB Light.ttf`, `VWThesis MQB Regular.ttf`). `tools/wizard.py` reports whether a file matches; the patcher checks component bytes, not these hashes |
 | `extracted/debian-gst-plugins/*.so` (3 Debian wheezy ARMEL libraries) | no | `tools/fetch_gst_dropins.sh` (pinned URL + SHA-256) |
 | `extracted/media-fixes-shim/libmedia_fixes.so` | no (built) | `tools/build_shim.sh` (needs zig) |
 | `extracted/zig/` (zig 0.17.1 compiler) | no | `tools/fetch_zig.sh` (pinned URL + SHA-256), or an installed zig |
