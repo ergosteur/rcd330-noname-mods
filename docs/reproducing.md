@@ -150,6 +150,11 @@ built add-ons are unchanged (`extracted/prebuilt.json` is identical in both zips
 so the two firmware builds above stand for both releases. Zip SHA-256 `6e1e2a5a…`. The
 release notes of both versions are written in the impersonal style of the README.
 
+**v0.1.2** (same day): wizard text after the car result (overlay and file browser
+confirmed), reference-hash report in the wizard, README and documentation changes. Add-ons
+unchanged (`prebuilt.json` identical to v0.1.1); 5.9.9.41 rebuilt from this zip with
+`patchelf` 0.18.0 again has SHA-256 `2e4541bd…`. Zip SHA-256 `5365c4b1…`.
+
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh
