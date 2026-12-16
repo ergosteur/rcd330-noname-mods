@@ -111,9 +111,18 @@ def install_hint(pkgs):
     return "install: %s" % " ".join(pkgs)
 
 
+LOCAL_ZIG = ROOT / "extracted/zig/zig"
+ZIG_PLATFORMS = {("Linux", "x86_64"), ("Linux", "aarch64"), ("Linux", "arm64"),
+                 ("Darwin", "x86_64"), ("Darwin", "arm64")}
+
+
 def find_zig():
-    z = os.environ.get("ZIG") or "zig"
-    return shutil.which(z)
+    """Same order as the build scripts: $ZIG, then the fetched one, then PATH."""
+    if os.environ.get("ZIG"):
+        return shutil.which(os.environ["ZIG"])
+    if LOCAL_ZIG.is_file():
+        return str(LOCAL_ZIG)
+    return shutil.which("zig")
 
 
 def check_tools(ssh_host):
@@ -128,17 +137,18 @@ def check_tools(ssh_host):
              "inside WSL (Ubuntu from the Microsoft Store works).")
     missing_pkgs = []
     for tool, pkg, why in (
-            ("bash", "bash", "runs the fetch and build scripts"),
-            ("patchelf", "patchelf", "media formats, album art, launcher"),
-            ("curl", "curl", "downloads the Debian libraries and stb headers"),
-            ("ar", "binutils", "unpacks the Debian packages"),
-            ("tar", "tar", "unpacks the Debian packages"),
-            ("sha256sum", "coreutils", "checks the downloads")):
+            ("bash", "bash", "needed to run the fetch and build scripts"),
+            ("patchelf", "patchelf", "needed for music formats, album art and the launcher"),
+            ("curl", "curl", "needed to download the Debian libraries, stb headers and zig"),
+            ("ar", "binutils", "needed to unpack the Debian packages"),
+            ("tar", "tar", "needed to unpack the downloads"),
+            ("xz", "xz-utils" if shutil.which("apt-get") else "xz", "needed to unpack the downloads"),
+            ("sha256sum", "coreutils", "needed to check the downloads")):
         if shutil.which(tool):
             have.add(tool)
             ok(tool)
         else:
-            bad("%-9s needed for: %s" % (tool, why))
+            bad("%-9s %s" % (tool, why))
             missing_pkgs.append(pkg)
     if ssh_host:
         have.add("zig")
@@ -153,12 +163,22 @@ def check_tools(ssh_host):
             except (OSError, subprocess.SubprocessError):
                 v = "?"
             ok("zig %s  (%s)" % (v, z))
+        elif ((platform.system(), platform.machine()) in ZIG_PLATFORMS
+              and {"curl", "tar", "xz"} <= have
+              and (shutil.which("sha256sum") or shutil.which("shasum"))):
+            have.add("zig-fetch")
+            note("zig is not installed. It is needed to build the media library, album art")
+            print("       and launcher. The wizard can download it into this folder later")
+            print("       (about 55 MB, from ziglang.org, nothing installed system-wide).")
         else:
             bad("zig       needed to build the media library, album art and launcher")
             print("         Get it from https://ziglang.org/download/ (0.17.1 was used),")
             print("         unpack it and put 'zig' on your PATH, or set ZIG=/path/to/zig.")
     if missing_pkgs:
         print("\n  To install the missing ones:  " + install_hint(sorted(set(missing_pkgs))))
+        print("  Patches that need a missing tool are switched off until it is installed.")
+        if yn("  Stop here so you can install them and run this again?", True):
+            stop("Stopped. Nothing was written.", 0)
     return have
 
 
@@ -242,6 +262,9 @@ STB = [HERE / "homebrew/stb_image.h", HERE / "homebrew/stb_truetype.h"]
 
 # name -> (what it is, command, tools needed, is-it-needed test)
 STEPS = {
+    "zig": ("download the zig compiler 0.17.1 (about 55 MB, from ziglang.org, into extracted/zig)",
+            ["tools/fetch_zig.sh"], {"bash", "curl", "tar", "xz"},
+            lambda: find_zig() is None),
     "debian": ("download three Debian libraries (about 3 MB, from archive.debian.org)",
                ["tools/fetch_gst_dropins.sh"], {"bash", "curl", "ar", "tar", "sha256sum"},
                lambda: not all(f.is_file() for f in (P.QTDEMUX_SO, P.OGGDEMUX_SO, P.LIBOGG_SO))),
@@ -269,6 +292,8 @@ def blockers(option, have):
     for s in OPTION_STEPS[option]:
         if STEPS[s][3]():
             need |= STEPS[s][2]
+    if "zig" in need and "zig" not in have and "zig-fetch" in have:
+        need.discard("zig")          # prepare() fetches it first
     return sorted(need - have)
 
 
@@ -398,6 +423,9 @@ def prepare(sel, ssh_host):
         if sel[opt]:
             for s in OPTION_STEPS[opt]:
                 if s not in wanted and STEPS[s][3]():
+                    if s in BUILD_STEPS and not ssh_host and "zig" not in wanted \
+                            and STEPS["zig"][3]():
+                        wanted.append("zig")
                     wanted.append(s)
     head("5. Getting the pieces the patches need")
     if not wanted:
@@ -412,8 +440,12 @@ def prepare(sel, ssh_host):
         if ssh_host and s in BUILD_STEPS:
             cmd += ["--ssh", ssh_host]
         if run(cmd, ROOT) != 0:
+            hint = ""
+            if s in BUILD_STEPS and not ssh_host and not LOCAL_ZIG.is_file():
+                hint = (" If the compiler itself is the problem (builds were made with zig "
+                        "0.17.1), run tools/fetch_zig.sh to get that version and try again.")
             stop("That step failed (%s). The message above says why. Fix it and run "
-                 "the wizard again; finished steps are not repeated." % STEPS[s][0])
+                 "the wizard again; finished steps are not repeated.%s" % (STEPS[s][0], hint))
         if STEPS[s][3]():
             stop("%s ran but its output is still missing." % STEPS[s][1][0])
     ok("done")

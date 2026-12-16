@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/tools/media_fixes_shim.c"
 OUTDIR="$ROOT/extracted/media-fixes-shim"
 OUT="$OUTDIR/libmedia_fixes.so"
-FLAGS="-target arm-linux-gnueabi.2.13 -mcpu=cortex_a9 -mfloat-abi=soft -O2 -g0 -Wl,-z,lazy -shared -fPIC -Wl,-soname,libmedia_fixes.so"
+FLAGS="-target arm-linux-gnueabi.2.13 -mcpu=cortex_a9 -mfloat-abi=soft -O2 -g0 -Wl,-z,lazy -shared -fPIC -Wl,-soname,libmedia_fixes.so -Wl,-s"
 mkdir -p "$OUTDIR"
 
 if [[ "${1:-}" == "--ssh" ]]; then
@@ -25,8 +25,10 @@ if [[ "${1:-}" == "--ssh" ]]; then
     scp -q "$HOST:$RDIR/libmedia_fixes.so" "$OUT"
     ssh "$HOST" "rm -f $RDIR/media_fixes_shim.c $RDIR/libmedia_fixes.so && rmdir $RDIR"
 else
+    # a zig fetched by tools/fetch_zig.sh is used unless $ZIG says otherwise
+    if [[ -z "${ZIG:-}" && -x "$ROOT/extracted/zig/zig" ]]; then ZIG="$ROOT/extracted/zig/zig"; fi
     ZIG="${ZIG:-zig}"
-    command -v "$ZIG" >/dev/null || { echo "zig not found: install it (ziglang.org), set \$ZIG, or use --ssh HOST" >&2; exit 1; }
+    command -v "$ZIG" >/dev/null || { echo "zig not found: run tools/fetch_zig.sh, install it (ziglang.org), set \$ZIG, or use --ssh HOST" >&2; exit 1; }
     # shellcheck disable=SC2086
     "$ZIG" cc $FLAGS -o "$OUT" "$SRC"
 fi

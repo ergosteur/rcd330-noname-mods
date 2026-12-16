@@ -34,7 +34,7 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 
 ## Quick start
 
-You need Python 3, `patchelf`, `curl`, `ar`, and for most of the add-ons a `zig` compiler. Linux, macOS or WSL.
+You need Python 3, `patchelf`, `curl` and `ar` (binutils). Linux, macOS or WSL. The add-ons are built with `zig`, which the wizard or `tools/fetch_zig.sh` can download into the project folder.
 
 The easy way is the wizard. It checks your tools, looks at your stock file, asks which patches you want, fetches and builds what they need, and writes the update file:
 
@@ -47,6 +47,7 @@ The same thing by hand, with full steps in [docs/reproducing.md](docs/reproducin
 ```sh
 # media libraries and add-ons (only needed for the options that use them)
 tools/fetch_gst_dropins.sh      # three Debian wheezy libraries, checked by SHA-256
+tools/fetch_zig.sh              # zig 0.17.1, if you do not have zig
 tools/build_shim.sh
 tools/homebrew/fetch_stb.sh
 tools/homebrew/build.sh

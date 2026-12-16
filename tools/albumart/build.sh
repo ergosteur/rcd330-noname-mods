@@ -23,8 +23,10 @@ if [[ "${1:-}" == "--ssh" ]]; then
     scp -q "$HOST:$RDIR/libalbumart.so" "$OUTDIR/"
     ssh "$HOST" "cd $RDIR && rm -f albumart.c stb_image.h libalbumart.so && cd / && rmdir $RDIR"
 else
+    # a zig fetched by tools/fetch_zig.sh is used unless $ZIG says otherwise
+    if [[ -z "${ZIG:-}" && -x "$ROOT/extracted/zig/zig" ]]; then ZIG="$ROOT/extracted/zig/zig"; fi
     ZIG="${ZIG:-zig}"
-    command -v "$ZIG" >/dev/null || { echo "zig not found: install it (ziglang.org), set \$ZIG, or use --ssh HOST" >&2; exit 1; }
+    command -v "$ZIG" >/dev/null || { echo "zig not found: run tools/fetch_zig.sh, install it (ziglang.org), set \$ZIG, or use --ssh HOST" >&2; exit 1; }
     # shellcheck disable=SC2086
     "$ZIG" cc $FLAGS -I"$ROOT/tools/homebrew" -o "$OUTDIR/libalbumart.so" "$HERE/albumart.c" -ldl -lpthread -lm
 fi

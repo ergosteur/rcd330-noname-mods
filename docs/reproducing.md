@@ -12,6 +12,7 @@ few inputs fetched or supplied; each is listed here with how to get it.
 | Stock firmware `.tar` (e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar`) and the Korea font patch tar | no | supply your own; any path |
 | `extracted/debian-gst-plugins/*.so` (3 Debian wheezy ARMEL libraries) | no | `tools/fetch_gst_dropins.sh` (pinned URL + SHA-256) |
 | `extracted/media-fixes-shim/libmedia_fixes.so` | no (built) | `tools/build_shim.sh` (needs zig) |
+| `extracted/zig/` (zig 0.17.1 compiler) | no | `tools/fetch_zig.sh` (pinned URL + SHA-256), or your own zig |
 | Built firmware (`builds/*.tar`) | no | run the patcher (below) |
 | Emulator | separate repo | `ergosteur/rcd330-fw` fork, see below |
 | Test audio, SD images (`test-media/`) | no | your own files + `tools/emu/make_sd.sh` |
@@ -28,27 +29,56 @@ the rest of this page. It adds nothing of its own: it checks the tools (`patchel
 patcher makes, done up front so a patched or foreign file is explained instead of
 failing half way), asks about each patch, runs the fetch and build scripts below for
 whatever the chosen patches still need (a build is redone when its source is newer than
-its output), then runs `rcd330_patcher.py --full` and prints the command it used. An
+its output; when no `zig` is found it offers `tools/fetch_zig.sh`), then runs `rcd330_patcher.py --full` and prints the command it used. An
 option whose tools are missing, or whose target file is not stock, is shown as not
 available with the reason. `--ssh HOST` is passed to the three build scripts; `--yes`
 takes every default (music formats and album art on, band plan and launcher off).
 
-Checked 2026-12-16 in a fresh export of the public tree: with every patch chosen it
-fetched the stb headers, built the three libraries and the launcher over SSH, and the
-package it wrote had the same 3505 files as build 5.9.9.39, byte-identical except
-`opt/stdplus.ini` (the version stamp). Not exercised through the wizard: the Debian
-download step (the libraries were already in place) and a local `zig`.
+Checked 2026-12-16 in a fresh export of the public tree on the workstation: with every
+patch chosen it fetched the stb headers, built the three libraries and the launcher over
+SSH, and the package it wrote had the same 3505 files as build 5.9.9.39, byte-identical
+except `opt/stdplus.ini` (the version stamp).
+
+Checked the same day on a clean Kubuntu 26.04 VM (libvirt `kubuntu`, snapshot
+`clean-k2604-kde`; it had `curl`, `tar`, `xz`, `sha256sum` but no `patchelf`, `ar` or
+`zig`). The wizard named the two missing packages (`sudo apt install binutils patchelf`),
+and after installing them one run downloaded the Debian libraries, zig 0.17.1 and the stb
+headers, built everything locally and wrote the package. Two things came out of it:
+
+- `tools/fetch_gst_dropins.sh` had never worked from an empty directory: it looked for
+  `libgstisomp4.so` under `usr/lib/gstreamer-0.10/`, but that package keeps it in
+  `usr/lib/arm-linux-gnueabi/gstreamer-0.10/`. It now finds each library by name (the
+  SHA-256 check is what pins the content). Earlier runs only ever hit the "already
+  present" path.
+- The VM's package matched 5.9.9.39 except the version stamp and two libraries,
+  `libmedia_fixes.so` and `libhb_tap.so`. Their loaded sections were identical; the
+  difference was debug information that zig's bundled runtime carries regardless of
+  `-g0`, which embeds the path of the zig installation (so a build made on an x86-64
+  host differed from one made on the ARM build host, and the path of whoever built it
+  ended up in the firmware). Both are now linked with `-Wl,-s` like `libalbumart.so`
+  and `hb_launcher` already were. After that the x86-64 VM and the ARM build host
+  produce the same bytes (`libmedia_fixes.so` 11124 bytes, sha256 `9d3d8f0b…`;
+  `libhb_tap.so` 4028 bytes, sha256 `e1344042…`), and against the unstripped car-tested
+  files every loaded section and the LOAD/DYNAMIC program headers are unchanged. The
+  stripped files have not been on the unit yet; builds up to 5.9.9.40 carry the
+  unstripped ones (about 770 KB each).
 
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh
 tools/fetch_gst_dropins.sh           # -> extracted/debian-gst-plugins/
+tools/fetch_zig.sh                   # optional: zig 0.17.1 -> extracted/zig/ (pinned SHA-256)
 tools/build_shim.sh                  # local zig, or: tools/build_shim.sh --ssh <host>
 ```
 
+`tools/fetch_zig.sh` downloads the official zig 0.17.1 build for the host (x86-64 or
+ARM64, Linux or macOS; about 55 MB, 412 MB unpacked) and checks it against the SHA-256
+from `https://ziglang.org/download/index.json`. The three build scripts use
+`extracted/zig/zig` when it exists and `$ZIG` is not set.
+
 **Shim toolchain.** `zig cc -target arm-linux-gnueabi.2.13 -mcpu=cortex_a9
--mfloat-abi=soft -O2 -g0 -Wl,-z,lazy -shared -fPIC`. zig 0.17.1 was used; the
-output is byte-reproducible (rebuilding gives the same SHA-256). It must be zig
+-mfloat-abi=soft -O2 -g0 -Wl,-z,lazy -shared -fPIC -Wl,-s`. zig 0.17.1 was used; the
+output is byte-reproducible, also across build hosts since it is stripped (see section 0). It must be zig
 or an equivalent old-glibc toolchain: a distro `arm-linux-gnueabi-gcc` links
 against a modern glibc and the result will not load on the unit's glibc 2.13.
 `-Wl,-z,lazy` is required because the default `BIND_NOW` segfaults the unit's
