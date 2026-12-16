@@ -84,8 +84,8 @@ The builds tested on the unit were made with `patchelf` 0.18.0. Other versions (
 |---|---|
 | Stock update file, e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar` (about 220 MB) | supplied by the user |
 | Korea font patch package `std_plus_pss-6.5inch_Korea_font_patch.tar` (about 8.6 MB), for `--font` only | supplied by the user |
-| Three Debian wheezy armel libraries (about 3 MB) | in the release zip, or `tools/fetch_gst_dropins.sh` |
-| `stb_image.h`, `stb_truetype.h` | `tools/homebrew/fetch_stb.sh`; needed only to build the add-ons |
+| Three Debian wheezy armel libraries (about 3 MB), for `--ffmpeg-media` | included in the release zip. From a clone: downloaded by the wizard, or manually with `tools/fetch_gst_dropins.sh` |
+| `stb_image.h`, `stb_truetype.h`, for building the album art library and the launcher | not needed with the release zip (the add-ons are already built). From a clone: downloaded by the wizard when `--album-art` or `--homebrew` is selected, or manually with `tools/homebrew/fetch_stb.sh` |
 
 Reference files, as used for development and all tests:
 
@@ -98,7 +98,7 @@ The font package contains three fonts, `FZHT_GB18030.ttf`, `VWThesis MQB Light.t
 
 The hashes are for reference. The patcher does not require them: it verifies the bytes of the components it changes (`vipImage.bin`, `opt/media`, `opt/hmi`), so a stock package of the same build with a different archive hash is accepted. The wizard reports whether a file matches the reference.
 
-All downloads are pinned by SHA-256. The Debian packages are fetched from archive.debian.org, then snapshot.debian.org, then the `third-party-debian-1` release of this repository, which also holds the matching source packages.
+The wizard lists every download it is about to make and asks for confirmation once. No fetch script has to be run by hand when the wizard is used. All downloads are pinned by SHA-256. The Debian packages are fetched from archive.debian.org, then snapshot.debian.org, then the `third-party-debian-1` release of this repository, which also holds the matching source packages.
 
 ## Building
 
