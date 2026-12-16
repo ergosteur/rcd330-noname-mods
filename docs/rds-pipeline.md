@@ -1,12 +1,12 @@
 # RDS pipeline: tuner chip → VIP → HMI (recon, 2026-12-08)
 
 How RDS data actually reaches the screen, traced end to end. This **supersedes the
-"RDS display (HMI) — why it's clunky" section of
+"RDS display (HMI) — why it is clunky" section of
 [`rds-and-media.md`](rds-and-media.md)**, several of whose claims were wrong (see
 [Corrections](#corrections-to-the-earlier-notes)).
 
 Sources: `vipImage.bin` 5624 (RH850; Ghidra export in
-`extracted/vip-decompiled-5624/`, the VIP image our builds flash) and stock
+`extracted/vip-decompiled-5624/`, the VIP image the builds flash) and stock
 `opt/hmi` from the 5532 package (sha256 `44ccad42…30a6f2`; Ghidra). Addresses are
 for those two binaries. Apart from the `--rds-below` section, which was run in the emulator, this is
 static analysis; nothing has been checked on the car.
@@ -92,7 +92,7 @@ sent once are skipped. That is inherent in showing PS and is not a bug.
   it counts accumulated *bad-reception* time. On expiry `0x353c2` zeroes the PS
   buffers and sends a status frame with an empty PS.
 - The timer is reloaded only when a *new* PS is published. For a station with a
-  fixed name, bad-reception time accumulates for as long as you stay tuned; once it
+  fixed name, bad-reception time accumulates for as long as the station stays tuned; once it
   totals the timeout the name is dropped, and it returns after two clean
   receptions (hypothesis from the code: a few seconds; tick length not measured).
 
@@ -173,7 +173,7 @@ frame repeats the FM one), a station with no PS (the stub always supplies a name
 and the real car. The preset tiles show nonsense frequencies because the stub
 sends text in the preset frame; that is the stub, not the patch.
 
-## What can be improved, and at what cost
+## Possible improvements and their cost
 
 | Change | Where | Size / risk |
 |---|---|---|

@@ -14,7 +14,7 @@ Since `--ffmpeg-media` switched `etc/race_mp_config.xml` to
 `platform=opensource`, WMA no longer plays (stock firmware plays it). The track
 is listed, the UI starts it, and a few seconds later reports an error.
 
-## What was wrong with the earlier theory (superseded)
+## Errors in the earlier theory (superseded)
 
 Earlier notes blamed `aiurdemux_push_pad_buffer` returning
 `GST_FLOW_WRONG_STATE` (`Pad audio push error type -2`). Those lines are real

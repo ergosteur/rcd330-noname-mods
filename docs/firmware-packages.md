@@ -41,7 +41,7 @@ copy/download dates and are not meaningful.
 
 ---
 
-## What actually differs — component checksum matrix
+## Component checksum matrix
 
 MD5 (first 12 hex) of each major binary, across the six full packages. This cuts
 through the unreliable version strings and shows the true lineage.
@@ -86,7 +86,7 @@ through the unreliable version strings and shows the true lineage.
 
 Four more tars added later, under `NEW_UNTESTED/` — the key reason: they include
 the exact builds the **dmaniaa/rcd330-fw** RE project decompiled (`5624` VW,
-`5606` Škoda), letting us reuse its VIP/HMI addresses directly.
+`5606` Škoda), so its VIP/HMI addresses can be reused directly.
 
 | Package | `CUSTM` | `PROJECT` | `stdplus` AP_VER | Kernel gen | `vipImage` md5 | `opt/hmi` md5 |
 |---|---|---|---|---|---|---|
@@ -95,14 +95,14 @@ the exact builds the **dmaniaa/rcd330-fw** RE project decompiled (`5624` VW,
 | `...DE_5614_VW_PQ_ROW` | 5614 | ROW | 7.4.1.1 | Gen 2 | `5161…` | `8828…` |
 | `...5624_VW_PQ_ROW` | 5624 | ROW | 8.8.9.1 | Gen 2 | **`6ab4…`** | **`85ee…`** |
 
-### 🔑 The linchpin: our `5532` VIP == `5624` VIP == dmaniaa's decompiled target
+### 🔑 The linchpin: the `5532` VIP == `5624` VIP == dmaniaa's decompiled target
 
-`5624`'s `vipImage.bin` md5 is **`6ab4e48a9f6d`** — **byte-identical to our
+`5624`'s `vipImage.bin` md5 is **`6ab4e48a9f6d`** — **byte-identical to the
 `5532`** (and `5516`/`5518`/`auto210`). `5624`'s `opt/hmi` (`85ee…`) is **also
-byte-identical to our `5532`'s**. So the VIP firmware the dmaniaa project reverse-
-engineered against build `5624` is *exactly* the file we already hold. **Every VIP
+byte-identical to the `5532` one**. So the VIP firmware the dmaniaa project reverse-
+engineered against build `5624` is *exactly* the file already held. **Every VIP
 address they cite (`0x335c0` band setter, `0x23354` country code, `0x21f9a`
-adaptation dispatcher, etc.) is a literal offset into our `vipImage.bin`** — no
+adaptation dispatcher, etc.) is a literal offset into the `5532` `vipImage.bin`** — no
 build reconciliation needed. This is the single most useful fact for the tuner RE.
 
 ### Full VIP binary variant map (all 11 packages)
@@ -114,7 +114,7 @@ build reconciliation needed. This is the single most useful fact for the tuner R
 | `6ab4e48a9f6d` | Gen 2 | **5516, 5518, 5532, auto210, 5624** | **= dmaniaa's RE target** |
 | `5161ab3c3fdb` | Gen 2 | 5614, DE_5614 | distinct Gen-2 VIP |
 
-Note `5624` (AP `8.8.9.1`) and our `5532` (AP `5.9.9.9`) share **both** VIP and
+Note `5624` (AP `8.8.9.1`) and `5532` (AP `5.9.9.9`) share **both** VIP and
 HMI binaries despite wildly different version stamps — more evidence the
 `stdplus.ini` versions are cosmetic. (These 4 tars not yet checksummed for
 u-boot/kernel/pss/bt beyond the above; extend if needed.)
@@ -131,7 +131,7 @@ kernel_update:1  bootloader_update:1  vip_update:1  bt_update:(0 or 1)  middlewa
 ```
 
 - `bt_update` is **0** for 5314 and 5515 (and 5518), **1** for 5516, 5532, auto210.
-  (The BT blob is still present in the tar regardless; this flag gates whether it's
+  (The BT blob is still present in the tar regardless; this flag gates whether it is
   actually flashed to the BT MCU.)
 - `auto210` matches the full-flash shape too.
 - `VariantConflictByPass` is the exception: `middleware_update:1` only, everything
@@ -191,9 +191,9 @@ cp /sysupdate/system/script/a /opt/stdplus.ini
 
 i.e. it overwrites `/opt/stdplus.ini` with a bundled fake (`script/a`, which sets
 `CUSTM_PQ=VCPass`, `AP_VER=5.5.9.9`, `BT_VER=C150`, etc.). Purpose: the head unit
-throws a **"variant conflict"** error when the flashed firmware variant doesn't
+throws a **"variant conflict"** error when the flashed firmware variant does not
 match what the car's coding/VIN expects; this hack forges the reported version
-identity to suppress that check. It's a neat confirmation that these packages are
+identity to suppress that check. It is a neat confirmation that these packages are
 community-modified, and that `stdplus.ini` is treated as freely rewritable cosmetic
 metadata by the modding scene.
 
@@ -209,8 +209,8 @@ metadata by the modding scene.
   core kernel/VIP/PSS have been frozen since 2017, any tuner/region behavior that
   *is* software-controlled on this platform would most likely surface as an HMI
   (`VAMFMProxy` / VMF message) difference — which makes `opt/hmi` the primary
-  target for the next round of RE, ideally diffing the HMI across builds once we
-  know what to look for.
+  target for the next round of RE, ideally diffing the HMI across builds once it is
+  known what to look for.
 - **5532** is the best "latest known-good mainline" baseline to work from
   (newest HMI on the frozen Gen 2 core).
 
@@ -231,7 +231,7 @@ The patcher option `--sw-ver NNNN` (4 digits) rewrites both keys. A build made w
 scenario `tools/emu/ui_version.sh`).
 
 **SUPERSEDED the same day: do not use text suffixes.** The owner reported that the car
-"doesn't accept the weird versions" (builds 5.9.9.25 `5533NA` and 5.9.9.26 `5533NA-D`).
+"does not accept the weird versions" (builds 5.9.9.25 `5533NA` and 5.9.9.26 `5533NA-D`).
 Exactly how it was refused (update rejected, variant conflict, or something else) was not
 recorded, and where the check lives is not traced. `--sw-ver` is restricted to 4 digits
 again and those two builds were deleted. The emulator result below stands only as "the

@@ -34,7 +34,7 @@ playback path. Full stack notes: `docs/findings.md`, `docs/media-formats-table.m
 ## Confirmed root cause
 
 **There is no working MP4/M4A (or OGG) demuxer on the unit.** Decode is fine (`ffdec_aac`,
-`ffdec_alac` are present and registered); it's the **container demuxer** that's missing:
+`ffdec_alac` are present and registered); it is the **container demuxer** that is missing:
 - `aiurdemux` (Freescale) *can* demux mp4/ogg, but its `lib_mp4_parser`/`lib_ogg_parser`
   are **hard-float (VFP) builds**, ABI-mismatched with the soft-float `aiurdemux` → corrupt.
   Proven by: WMA (whose `lib_asf_parser` is **soft-float**) played, while m4a+ogg (hard-float
@@ -56,7 +56,7 @@ Then `race_mp_config.xml`: `platform=opensource`, `quicktime_demuxer=qtdemux`,
 
 ### Hard-won delivery constraints (all verified on hardware)
 
-- **`/usr` is NOT writable by std_plus_pss packages** (neither partial nor full reflash — it's
+- **`/usr` is NOT writable by std_plus_pss packages** (neither partial nor full reflash — it is
   a separate immutable base image). Only **`/opt` and `/etc`** are written. So the plugin
   must live in **`/opt/gstplugins`**, installed via `before_app_update.sh` script-copy (the
   proven font-patch mechanism), and found via **`GST_PLUGIN_PATH=/opt/gstplugins`** set in
@@ -82,11 +82,11 @@ can be flashed in sequence). Base = stock 5532.
 | .13 | `NAtuner+font_min` | band + font | ✅ |
 | .14 | `font_min` | font only | ✅ |
 | .15 | `NAtuner+media+font_full` | everything above, full reflash | ✅ |
-| .16 | `ffmpeg_min` | **1st m4a attempt:** `platform=opensource` + `quicktime_demuxer=ffdemux_mov_...` + `vorbis_demuxer=ffdemux_ogg` + `aacdec=ffdec_aac` | ❌ m4a still fails; WMA broke (expected); mp3/flac OK. (`ffdemux_mov` doesn't exist — unknown at the time) |
+| .16 | `ffmpeg_min` | **1st m4a attempt:** `platform=opensource` + `quicktime_demuxer=ffdemux_mov_...` + `vorbis_demuxer=ffdemux_ogg` + `aacdec=ffdec_aac` | ❌ m4a still fails; WMA broke (expected); mp3/flac OK. (`ffdemux_mov` does not exist — unknown at the time) |
 | .17 | `NAtuner+media+ffmpeg+font_full` | full version of .16 | same as .16 |
 | .18 | `gstdebug-to-usb_min` | **diagnostic:** GST_DEBUG→USB | revealed m4a dies at `filesrc ! typefind` (discovery), before any demuxer |
 | .19 | `gstdebug2-to-usb_min` | sharper debug (scheduling/typefind) | revealed only the MP3 pipeline ever builds; **no mp4 demuxer registered**; `ffdemux_mov` absent |
-| .20 | `qtdemux-m4a_min` | **add `libgstisomp4.so` (qtdemux)** via `[file]:[usr]` + `quicktime_demuxer=qtdemux` | ❌ qtdemux never registered → **discovered `/usr` isn't written by the package** |
+| .20 | `qtdemux-m4a_min` | **add `libgstisomp4.so` (qtdemux)** via `[file]:[usr]` + `quicktime_demuxer=qtdemux` | ❌ qtdemux never registered → **discovered `/usr` is not written by the package** |
 | .22 | `everything+qtdemux+debug_full` | bake plugin into `/usr/lib/gstreamer-0.10/` via full reflash | ❌ still not registered → **`/usr` not written even by full reflash** |
 | .23 | `everything+qtdemux+debug_min` | **plugin → `/opt/gstplugins`** (script-copy) + `GST_PLUGIN_PATH` | plugin loaded, but registry **flaky** (fork scanner) — mp3 broke until USB replug |
 | .24 | `everything+qtdemux+debug2_min` | **+ `GST_REGISTRY_FORK=no`** (in-process scan) | ✅ **qtdemux + oggdemux now register reliably** — but the captured log was a FLAC play, not m4a |
@@ -110,7 +110,7 @@ can be flashed in sequence). Base = stock 5532.
 ## Current state (2026-11-28)
 
 - **qtdemux/oggdemux load and register** on the unit (confirmed in the .24 log). This was the
-  core blocker and it's solved.
+  core blocker and it is solved.
 - The **m4a's own pipeline behavior with qtdemux present is not yet captured** — every debug
   log so far caught mp3 or flac instead (the USB copier snapshots whatever's playing).
 - **Next step:** flash .25, play **only** `track06.m4a`, wait ~10 s, pull the USB log.
@@ -129,7 +129,7 @@ can be flashed in sequence). Base = stock 5532.
 - **User-mode QEMU harness** to run firmware `.so` functions against real inputs:
   [[reference-rcd330-usermode-harness]]. Also a `gst_parse_launch` runner under qemu-arm
   (`scratchpad/gstharness/gst_run.c`) — but it does NOT faithfully replicate `media_player`'s
-  pipeline wiring (even known-good mp3 fails in a hand-written gst-launch string), so it's
+  pipeline wiring (even known-good mp3 fails in a hand-written gst-launch string), so it is
   unreliable for codec-path validation.
 - **GST debug → USB** capture pattern (above) — the only diagnostic without serial.
 - **`GST_REGISTRY_FORK=no`** is required whenever adding plugins (the fork scanner is broken).

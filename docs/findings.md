@@ -29,16 +29,16 @@ written from scratch. Known pieces, all inside the Linux rootfs tar:
 - **`opt/pss`** (ARM EABI5 ELF, stripped) = **Persistent Storage Service**.
   Manages redundant NVM block storage at runtime paths `/pss1/*.pss` and
   `/pss2/*.pss` — e.g. `DIAG_PSS_CODING.pss` (the VCDS-style long/short coding
-  bytes — confirmed by the owner: unrelated to tuner, it's feature enable/disable
+  bytes — confirmed by the owner: unrelated to tuner, it is feature enable/disable
   like RVC/BT), `AMFM_CURRENT_DATA_PSS_BLK.pss`, `AMFM_PRESET_DATA_PSS_BLK.pss`,
-  `CAR_SETUP.pss`, etc. It's a storage manager, not tuner logic.
+  `CAR_SETUP.pss`, etc. It is a storage manager, not tuner logic.
 - **`vipImage.bin`** (~1MB, headerless) = firmware for the **Renesas RH850**
   (`R7F7010253`, QFP-100, 1 MB flash) automotive MCU ("VIP" = Vehicle Interface
   Processor). Strings confirm: VW part/diagnostic identity `J503`,
   `RH850_dataflash`, KWP2000/diagnostic protocol version strings
   (`TP:351 DEH:130 SDS:201 KWP:300`), power-management/anti-theft message names
   (`PWR_IPCL_MSG`, `BrdSysShutDown`, wake-state handling).
-  - ⚠️ **CORRECTION (2026-11-27):** I initially concluded this was *only* the
+  - ⚠️ **CORRECTION (2026-11-27):** the initial conclusion was that this is *only* the
     CAN/diagnostics/power gateway and **ruled it out as the tuner** because it has
     no AM/FM/RDS/band ASCII strings. **That was wrong.** Per the dmaniaa/rcd330-fw
     RE project (see "External resources" below), the RH850 VIP also does
@@ -87,18 +87,18 @@ written from scratch. Known pieces, all inside the Linux rootfs tar:
   real in this firmware's own resources: `opt/gresfiles/Startscreens_NAR/`
   ships a full set of NAR-specific model startscreens (GTI, GTD, R, R-Line,
   Alltrack, E-Golf, Blue Motion, Twin Drive, Beats Audio, Dynaudio). So this
-  image *does* ship NAR-aware assets — they're just not selected via the
+  image *does* ship NAR-aware assets — they are just not selected via the
   static `PROJECT` ini flag. Most likely NAR/ROW selection happens dynamically
   from vehicle identification data received over CAN/BAP at runtime (how real
   VW infotainment actually works — the car tells the radio its market/platform),
-  not from a flashed config value. Haven't yet found where that selection
+  not from a flashed config value. Have not yet found where that selection
   logic lives or whether it also drives AM/FM band-plan selection.
 
 ### Where the AM/FM/RDS tuning engine lives — RESOLVED (2026-11-27)
 
 **The AM/FM tuner DSP is controlled by the RH850 VIP (`vipImage.bin`).** The
 full signal path (from the dmaniaa/rcd330-fw RE project, cross-checked against
-our own findings — the HMI class names and `.pss` block names match exactly):
+this project's findings — the HMI class names and `.pss` block names match exactly):
 
 ```
 HMI VAMFMProxy ──VMF(0x8F,0x22)──▶ opt/vgw ──SPI IPCL(0x05,0x01)──▶ RH850 VIP ──▶ tuner DSP
@@ -114,11 +114,11 @@ HMI VAMFMProxy ──VMF(0x8F,0x22)──▶ opt/vgw ──SPI IPCL(0x05,0x01)�
   internal band-plan table** (start/end limits + step). That table — `530..1710`
   kHz / 10 kHz for NAR vs `531..1602` kHz / 9 kHz for EU/ROW — lives in
   `vipImage.bin`. This is why `VAMFMProxy`'s string table has no region/step
-  logic: the band plan isn't on the Linux side at all.
+  logic: the band plan is not on the Linux side at all.
 - **Status/RDS path** VIP → `opt/vgw` → VMF group **`0x6F`** → `VAMFMProxy`
   carries AM/FM frequency, **RDS PS (station name) / RT (radiotext)**, signal
   strength, and station-list updates. So **RDS decoding happens in the VIP and
-  the data is already piped to the HMI** — if RDS doesn't work on the unit, the
+  the data is already piped to the HMI** — if RDS does not work on the unit, the
   fault is VIP-side (region/deviation config or EU-RDS vs US-RBDS), not a missing
   HMI feature.
 - **Strong evidence the band plan is EU/9 kHz in this ROW firmware:** the ETM
@@ -139,13 +139,13 @@ The actual RF front-end + demodulator + RDS decoder is an **NXP SAF775x**
 
 ### How region / AM-band is configured — CORRECTED (2026-11-27)
 
-⚠️ **Earlier claim retracted.** I previously wrote that coding "bytes 7..13"
+⚠️ **Earlier claim retracted.** An earlier version of this document stated that coding "bytes 7..13"
 (VIP tuner/FM/antenna) and "byte 0x0E AM Band Disable" were the region switch.
 Per the dmaniaa VIP decompilation, **those bytes are MQB-platform only** (MQB
-coding is bytes 7..24). **Our unit is PQ**, and PQ uses only **coding bytes
+coding is bytes 7..24). **The test unit is PQ**, and PQ uses only **coding bytes
 0..6** — all accounted for and *none* tuner/region related (B1 amp, B2 speakers,
 B3 mic/RVC, B4 treble, B5 must-be-0, B6 vehicle model → table `0x55218`). So on
-our PQ unit **the AM band plan is NOT a coding byte.**
+the PQ unit **the AM band plan is NOT a coding byte.**
 
 Remaining candidates for how region/band is selected on PQ:
 1. **Hardcoded in the VIP build** (most likely, given this is a ROW build whose
@@ -180,7 +180,7 @@ Remaining candidates for how region/band is selected on PQ:
   an actively developed (last commit 2026-11-26) **QEMU full-system emulator +
   deep RE** of this exact platform by a single maintainer. Highest-value external
   resource by far. It targets the **`5624` VW** and **`5606` Škoda** builds
-  (both *newer* than our newest, `5532`), on the same i.MX6 "Eagle" + RH850 VIP
+  (both *newer* than the newest build held here, `5532`), on the same i.MX6 "Eagle" + RH850 VIP
   hardware. Directly relevant content under its `docs/`:
   - `architecture.md` — full hardware/boot/service map (source of the RH850-tuner
     correction above).
@@ -235,7 +235,7 @@ Remaining candidates for how region/band is selected on PQ:
   `0xFEE00018`.
 - **REA caveat:** `mcp__rea__open_binary` with `format:"raw-binary"`,
   `architecture:"V850:LE:32:v850e3v5"`, `entry_point:"0x0"` reads the APP code
-  fine (where `0x335c0` lives) but won't run `VipSetup.java`, so references into
+  fine (where `0x335c0` lives) but will not run `VipSetup.java`, so references into
   `0xfede8000` RAM globals will be unresolved. For full-fidelity global data, run
   dmaniaa's `analyzeHeadless` directly; for reading the band-setter logic, REA is
   enough.
@@ -243,7 +243,7 @@ Remaining candidates for how region/band is selected on PQ:
 ## Band-plan RE: SOLVED → see `vip-tuner-bandplan.md`
 
 **Breakthrough (2026-11-27):** decompiled the VIP (full `V850:LE:32:v850e3v5`
-headless-Ghidra run via dmaniaa's scripts; our image == their `5624`, 2824
+headless-Ghidra run via dmaniaa's scripts; the `5532` image == their `5624`, 2824
 functions). The band plan is **table-driven with 5 factory region presets, and
 index 1 is already a complete North-America plan** (AM 530–1710, FM 87.7–107.9).
 The active region = **byte[1] of VIP DataFlash param block `0x71`** (loader
@@ -253,7 +253,7 @@ decoded table, and mechanism in **`docs/vip-tuner-bandplan.md`**.
 
 ## Emulator validation of patched packages (2026-11-28)
 
-Booted our patched **`std_plus_pss-6.5inch_5532NA_full_plus_media.tar`** (the
+Booted the patched **`std_plus_pss-6.5inch_5532NA_full_plus_media.tar`** (the
 "everything" deliverable: `--tuner --media --full`) in the dmaniaa/rcd330-fw QEMU
 emulator on the workstation, headless, and captured the HMI via QMP `screendump`. Build +
 run recipe and gotchas are in the `reference-rcd330-emulator` memory.
@@ -268,19 +268,19 @@ What the boot establishes, by which processor runs the code:
 
 Takeaway: the emulator is a valid bench for everything **north of the HMI↔VIP SPI
 link** (HMI, tuner-page UI, RDS rendering, media stack) and deliberately blind to
-everything **inside** the VIP (band plan, tuner DSP) — exactly the boundary our two
+everything **inside** the VIP (band plan, tuner DSP) — exactly the boundary the two
 mod classes split along. It green-lit the one thing it can judge about the full
 package: the repack boots and the media patch is in place, so a bad `--full`
-assembly won't surprise us on the bench.
+assembly should hold no surprise on the bench.
 
 ### `--media` patch verified end-to-end with real files (2026-11-28)
 
 Loaded real audio onto the booted patched system and drove the HMI to confirm the
-media mask patch does what we claim at runtime (not just the byte/md5 check above).
+media mask patch does what is claimed at runtime (not just the byte/md5 check above).
 
 - **USB is not emulatable here.** QEMU's `fsl-imx6` instantiates only the USB *PHY*,
   not a host controller, and the `rcd330` machine has no PCI bus for the `usb-ehci`
-  device model — so there's no QEMU USB bus to attach `usb-storage` to (kernel brings
+  device model — so there is no QEMU USB bus to attach `usb-storage` to (kernel brings
   up an empty `fsl-ehci` root hub). The HMI corroborates it: the media **Source picker
   greys out "USB."**
 - **SD card is the working stand-in.** The machine wires an SD card to uSDHC1
@@ -307,7 +307,7 @@ media mask patch does what we claim at runtime (not just the byte/md5 check abov
   wrong — it had only entered play-mode; nothing decoded.)
 - **Root-caused the decode failure (and half-fixed it).** Per-track the `media_player`
   pipeline (`source → typefinder → decoder → sink`) disposes from **READY** and the
-  process respawns; MP3 fails too, so it's not format-specific. Two image gaps:
+  process respawns; MP3 fails too, so it is not format-specific. Two image gaps:
   (1) **`gst-plugin-scanner` absent** → GStreamer 0.10's out-of-process plugin
   introspection fails ("External plugin loader failed") → incomplete registry;
   (2) **proprietary Freescale codec libs absent** (`lib_mp3_dec_arm9_elinux.so`,
@@ -316,16 +316,16 @@ media mask patch does what we claim at runtime (not just the byte/md5 check abov
   helper) **eliminated gap (1)** — the loader error went to zero and the open FLAC
   decoder (`libgstallgoflacdec.so`) loads — but **playback still fails**: tracks get
   no duration and the player auto-skips the whole playlist. Remaining blockers are
-  structural: the missing proprietary codec libs (can't ship), and QEMU's `fsl-imx6`
+  structural: the missing proprietary codec libs (cannot ship), and QEMU's `fsl-imx6`
   has **no functional audio output** — `alsasink` targets the registered
-  `Eagle2-platform` card but there's no SSI codec/DMA audio clock, so no sink consumes
-  samples and the pipeline can't reach PLAYING. Net: **audio playback is not
+  `Eagle2-platform` card but there is no SSI codec/DMA audio clock, so no sink consumes
+  samples and the pipeline cannot reach PLAYING. Net: **audio playback is not
   achievable in this emulator** regardless of the patch; it needs real hardware.
-- **Emulator weaknesses seen (dmaniaa build gaps, not our patch):** `/sbin/blkid` is
+- **Emulator weaknesses seen (dmaniaa build gaps, not the patch):** `/sbin/blkid` is
   absent from the rootfs (so `msc`'s `ID_FS_TYPE` falls back to `dummyfs`; the mount
   still succeeds); `/usr/bin/usb_mlc` has a busybox shell-syntax error; and proprietary
   GStreamer codec libs are missing (`lib_mp3_enc…`, `lib_WMV789_dec…`), which is why
-  one track's title reads "Error: File" (metadata/decode fallback) even though it's
+  one track's title reads "Error: File" (metadata/decode fallback) even though it is
   still enumerated. FLAC surfaces cleanly because its decoder is open.
 - **Headless HMI-driving recipe (reusable for the RDS-display fix):** no Qt faceplate
   needed. Press hardkeys by writing `BTN MEDIA 1` / `BTN MEDIA 0` to the VIP control
@@ -369,7 +369,7 @@ The owner flashed the patched packages to his `5532` unit. Results:
 ### Media `--media` (M4A) — "Error: File" is NOT the tag parser (corrected 2026-11-28)
 - On hardware, with **media-allformats active** (`opt/media` mask `0x7ff`), an
   **AAC-in-MP4** `.m4a` still shows **"Error: File"** + the slashed "unplayable" icon
-  and won't play. A `+faststart` remux also failed.
+  and will not play. A `+faststart` remux also failed.
 - **An earlier revision of this section (commit `a80db44`) claimed the cause was
   `race_m4a_tag_parser` rejecting valid AAC and shipped a 4-byte "fix". That was
   wrong, and is retracted below.** The claim came from reading the decompiler's
@@ -384,7 +384,7 @@ The owner flashed the patched packages to his `5532` unit. Results:
     both AAC and ALAC — and extracts the tags correctly (title/artist/album/year).
   - It reports a valid codec id (`taginfo[0xc]=0x2`) and audio offset/length for all
     of them; AAC and ALAC look identical and well-formed to the scanner.
-  - The `return 6` I first saw was a **harness artifact**: calling with an empty tag
+  - The `return 6` seen first was a **harness artifact**: calling with an empty tag
     mask (`taginfo[0]=0`) takes a no-extraction path that falls to the reject code.
     With any realistic tag mask (how the real scanner calls it) the result is 0.
   - stock vs the patched lib: **both return 0** for all real files → the patch is a
@@ -395,8 +395,8 @@ The owner flashed the patched packages to his `5532` unit. Results:
   this harness nor the QEMU *system* emulator can exercise: **`media_player`'s
   GStreamer-0.10 playback pipeline** (`aiurdemux` → `mfw_aacdecoder`, routed by
   `race_mp_config.xml`). The browser crossed-note is the UI marking the track after
-  the play attempt fails. The emulator can't reach this (no Freescale codec libs, no
-  audio sink), so it only ever manifested as "enumerates but won't play".
+  the play attempt fails. The emulator cannot reach this (no Freescale codec libs, no
+  audio sink), so it only ever manifested as "enumerates but will not play".
 - **Emulator screencast (2026-11-28) pinned "Error: File" to the decode stage.** With
   the `media-allformats` SD mounted, every format enumerated and showed tags (incl.
   the real `track06.m4a`, full ARTMS/Hyper-Ego tags, normal un-crossed icon) —
@@ -434,15 +434,15 @@ The `--ffmpeg-media` fix (Debian `qtdemux` never registering MP4 typefind, fixed
 - The other three invocations in the same batch (`app_0001`–`0003`) were WMA/FLAC
   attempts that failed for their own unrelated, already-known reasons (WMA's separate
   hard-float-parser issue; FLAC's proprietary decoder `.so` missing) — confirming the
-  M4A fix doesn't regress anything and that this folder's scan attempted every file in
+  M4A fix does not regress anything and that this folder's scan attempted every file in
   it regardless of format.
 - **New open issue surfaced by this same test, NOT yet root-caused:** the owner reports M4A
-  "doesn't get detected unless there's an mp3 or other originally playable filetype on
+  "does not get detected unless there is an mp3 or other originally playable filetype on
   the drive" — i.e. a separate enumeration/browse-time gate on top of the now-working
-  decode path. This can't be the already-identified `opt/media` format-mask byte (this
+  decode path. This cannot be the already-identified `opt/media` format-mask byte (this
   build's mask is `0x7ff`, and the emulator A/B test above already showed `0x7ff`
   exposing M4A with zero other formats present on the SD card). Not yet reproduced in
-  a log — this batch's folder had WMA+FLAC+M4A mixed together, so it doesn't isolate
+  a log — this batch's folder had WMA+FLAC+M4A mixed together, so it does not isolate
   the claim either way. Next: get an exact repro (M4A-only folder, confirm whether the
   file is simply missing from the browse list vs. some other symptom), then find and
   RE whichever code actually builds the browse list — the `opt/media` mask's

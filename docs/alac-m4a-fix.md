@@ -5,7 +5,7 @@ confirmation.** First build with the fix: AP_VER `5.9.9.16`; current builds are 
 `5.9.9.19` (end-user, `--no-debug-logs`), which add notice files and the logging
 switch but no playback change. 5.9.9.16 (also carries the
 untested-on-hardware WMA fix, `docs/wma-opensource-fix.md`). Supersedes the
-"ALAC still doesn't decode" notes in `docs/m4a-aac-ogg-decode-fix.md`,
+"ALAC still does not decode" notes in `docs/m4a-aac-ogg-decode-fix.md`,
 `docs/rds-and-media.md` and `docs/media-formats-table.md`, which described
 only half of the problem.
 

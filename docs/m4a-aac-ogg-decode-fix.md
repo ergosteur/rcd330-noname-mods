@@ -5,7 +5,7 @@ consolidates the RE chain behind the actual decode-path fix — previously
 scattered across `docs/findings.md` (narrative), `docs/media-decode-debugging.md`
 (changelog that stops before the final root cause was found), and the
 `tools/media_fixes_shim.c` source comments (the deepest technical detail).
-Written so there's one place with the full mechanism, not three partial ones.
+Written so there is one place with the full mechanism, not three partial ones.
 
 **Not the same bug as:** `docs/enumeration-gate.md` (a separate, later-found,
 per-drive "no playable files" bug that surfaced only *after* this fix made
@@ -52,7 +52,7 @@ this firmware (soft-float EABI, glibc ≤2.7, GStreamer 0.10.31/0.10.36):
 - `libgstogg.so` (oggdemux) — specifically **gst-plugins-base0.10 0.10.30-1
   armel**, chosen because the 0.10.36 build originally tried needs
   `g_type_class_adjust_private_offset`, a GLib 2.38+ symbol this firmware's
-  GLib 2.36 doesn't export; 0.10.30-1 predates that dependency and loads
+  GLib 2.36 does not export; 0.10.30-1 predates that dependency and loads
   clean.
 - `libogg.so.0` (dependency of the above)
 
@@ -110,7 +110,7 @@ registered via `gst_type_find_register()` from a constructor), delivered by
 any shipped binary are touched** — this only adds a `DT_NEEDED` entry):
 
 - **MP4/M4A**: peeks the first top-level box at offset 4 (`gst_type_find_peek`);
-  if it's an `'ftyp'` atom — the standard, near-universal signature for a
+  if it is an `'ftyp'` atom — the standard, near-universal signature for a
   modern ISO-BMFF/MP4/M4A file, true for every real encoder's output — suggests
   `audio/x-m4a` at maximum probability (100).
 - **OGG**: peeks the literal 4-byte ASCII magic `"OggS"` at offset 0 — Ogg's
@@ -135,13 +135,13 @@ detects the format.
 | `aacdec` | `mfw_aacdecoder` | `ffdec_aac` |
 | `aacplusdec` | `mfw_aacdecoder` | `ffdec_aac` |
 
-`mfw_aacdecoder` (the original Freescale AAC decoder) doesn't work in this
+`mfw_aacdecoder` (the original Freescale AAC decoder) does not work in this
 config, so AAC decode is rerouted to gst-ffmpeg's `ffdec_aac` as well, not just
 the demuxer.
 
 **Deliberately NOT rerouted: `oggdec`.** gst-ffmpeg in this firmware build does
 not actually register `ffdec_vorbis` (confirmed empirically —
-`gst_element_factory_find` returns `NULL`; this `libavcodec` build wasn't
+`gst_element_factory_find` returns `NULL`; this `libavcodec` build was not
 compiled with Vorbis decode support). The original Freescale
 `mfw_vorbisdecoder` and its backing `lib_oggvorbis_dec_arm11_elinux.so.2` are
 present and work fine on their own — **only the OGG container demuxer was ever
@@ -160,7 +160,7 @@ track) at ~11s of wall-clock log time — i.e. actually playing audio, not just
 discovering the format. `gst_0005.log` shows a second M4A file
 (`33 목소리 (Voice).m4a`) doing the same. The other invocations in the same
 batch (WMA/FLAC attempts) failed for their own unrelated, already-known
-reasons, confirming the M4A fix doesn't regress anything.
+reasons, confirming the M4A fix does not regress anything.
 
 ## Emulator decode check with a fake audio sink (2026-12-08)
 
@@ -224,7 +224,7 @@ AAC-in-M4A; OGG is untested on this build, WMA is still broken, ALAC is not rout
 - **ALAC-in-M4A — fixed in the emulator 2026-12-08, see `docs/alac-m4a-fix.md`**
   (awaiting car test, AP_VER 5.9.9.16). The description that follows is the
   earlier, incomplete understanding (it misses the discoverer blocker):
-  *Superseded:* **ALAC-in-M4A still doesn't decode correctly.** `qtdemux` demuxes it fine
+  *Superseded:* **ALAC-in-M4A still does not decode correctly.** `qtdemux` demuxes it fine
   (recognizes the `x-alac` codec), but `media_player`'s `.m4a` case has a
   single decoder slot hardcoded to `aacdec` — so an ALAC file inside an M4A
   container gets routed to the AAC decoder regardless. gst-ffmpeg's
@@ -258,5 +258,5 @@ AAC-in-M4A; OGG is untested on this build, WMA is still broken, ALAC is not rout
 - `extracted/debian-gst-plugins/SOURCE.txt` — exact Debian package URLs for
   `libgstisomp4.so`/`libgstogg.so`/`libogg.so.0`.
 - `docs/media-decode-debugging.md` — the chronological build-by-build log that
-  led up to this fix (useful for the "what didn't work and why" history; this
+  led up to this fix (useful for the "what did not work and why" history; this
   doc is the settled answer).

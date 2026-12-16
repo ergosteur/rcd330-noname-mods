@@ -10,7 +10,7 @@ already a complete North-America plan.** Which preset is active is chosen by a
 reduces to setting that one byte to `1`, not patching frequency constants.
 
 > Derived by Ghidra decompilation of `vipImage.bin` (RH850 / `V850:LE:32:v850e3v5`,
-> loaded at base 0 so file offset == address). Our `5532` image is byte-identical
+> loaded at base 0 so file offset == address). The `5532` image is byte-identical
 > to the `5624` build the `dmaniaa/rcd330-fw` project decompiled, so addresses
 > match that project's. Reproduce command at the bottom.
 
@@ -53,7 +53,7 @@ The ETM test-mode tuner handler (callers `0x21f9a` adaptation dispatcher,
 - AM set: `offset = entered_freq - AM_start[fee007f8]`, checked against
   `AM_span[fee007f8]`.
 
-So the whole tuner's notion of "what band am I on and what are the limits" flows
+So the whole tuner's notion of "current band and its limits" flows
 from `DAT_ram_fee007f8`.
 
 ## 3. Where the region byte comes from — DataFlash param `0x71`
@@ -89,7 +89,7 @@ So **region persists in DataFlash block `0x71` byte[1]**, and any path that call
 3. **Fallback — firmware patch:** if no runtime channel exists, force region in
    `0x326ce` (e.g. make it load index 1, or change the default), repack
    `vipImage.bin`, and flash via the `vip_update:1` path. **Validation is on real
-   hardware** — the dmaniaa emulator stubs the VIP and won't run a patched image.
+   hardware** — the dmaniaa emulator stubs the VIP and will not run a patched image.
 4. **RDS:** once AM band is on NA, check whether the SAF775x RDS/RBDS mode is
    region-gated by the same index (NA uses RBDS).
 
@@ -137,8 +137,8 @@ From dmaniaa's RE of `opt/sysupdate` (`docs/firmware-packaging-and-update.md`):
   to the VIP. So the Linux side will not reject a patched image.
 - Validation it *does* do: requires `config.txt`, `opt/stdplus.ini`, `script/`
   present; checks `[Upgrade] PACK_TYPE = VW_PQ_PSS`; and **requires the package
-  `AP_VER` to differ from the currently-installed `AP_VER`** — so our package must
-  bump/alter `AP_VER` or it's treated as already-installed and skipped.
+  `AP_VER` to differ from the currently-installed `AP_VER`** — so the package must
+  bump/alter `AP_VER` or it is treated as already-installed and skipped.
 - A **VIP-only package** is therefore: `config.txt` with `vip_update:1` (others 0),
   a minimal `opt/stdplus.ini` (PACK_TYPE `VW_PQ_PSS`, changed `AP_VER`), a `script/`
   dir (minimal before/after hooks), and the patched `vipImage.bin`. Leaves the
@@ -242,7 +242,7 @@ on 88.1 (odd tenths), so the grid is anchored to 87.7 from the first detent in t
 set-up. This agrees with the car result (NA band plan confirmed on hardware). Runs:
 `run_bp3_na`, `run_bp3_stock` (FM), `run_bp_na2`, `run_bp4_stock_am` (AM). How the
 emulator got to the point where the tuner responds at all is in `docs/reproducing.md`
-("Why real-VIP mode stalled").
+("Cause of the real-VIP mode stall").
 
 Repeated 2026-12-16 on the two builds of release v0.1.0, each with its own VIP image as
 packaged (not an image swapped in): 5.9.9.41 (`--tuner`) gave FM 87.7 - 107.9 MHz in
@@ -257,7 +257,7 @@ AM, so the sweep had nothing to record. The repeat switched normally.
 ## Reproduce
 
 ```sh
-# our vipImage.bin (from 5624 or 5532 — byte-identical, md5 6ab4e48a9f6d), base 0:
+# the vipImage.bin (from 5624 or 5532 — byte-identical, md5 6ab4e48a9f6d), base 0:
 GHIDRA=~/Apps/ghidra_12.2_PUBLIC JAVA_HOME=~/Apps/jdk-25.0.5+8 \
 "$GHIDRA/support/analyzeHeadless" <proj_dir> vip \
   -import vipImage.bin -loader BinaryLoader -loader-baseAddr 0 \

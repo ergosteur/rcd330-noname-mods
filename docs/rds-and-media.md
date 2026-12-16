@@ -10,7 +10,7 @@ Proven from the VIP decompile:
 - **No SAF775x/DSP register-writer reads the region var `fee007f8`.** The ~34
   SAF775x driver functions (`0x3cxxx–0x40xxx`, `0xf2xxxx` register writes, incl.
   RDS demod config) program the DSP identically regardless of region.
-- The DSP/tuner path doesn't read the CAN country code either (`fee00018` /
+- The DSP/tuner path does not read the CAN country code either (`fee00018` /
   Ch47 `ML_Country_Code` is touched only by the adaptation dispatcher `0x21f9a`,
   its writer `0x23354`, and `0x1eac2` — never by a DSP/RDS function).
 - `fee007f8` (region) drives **only** band limits/step (its 18 readers are all
@@ -38,7 +38,7 @@ carries RDS, and check for station name (PS) + RadioText. If PS shows → RDS wo
 (expected). If only the callsign/PTY *naming* looks off → HMI-side RBDS polish,
 not a VIP issue.
 
-### RDS display (HMI) — why it's clunky, and fixability
+### RDS display (HMI) — why it is clunky, and fixability
 
 > **SUPERSEDED 2026-12-08 by [`rds-pipeline.md`](rds-pipeline.md).** The end-to-end
 > trace showed several claims below are wrong: there is no RadioText at all,
@@ -53,7 +53,7 @@ band-change/station-info/RDS notifications.
 
 Proven clunk sources:
 1. **No change-detection** — every RDS/status frame rebuilds the strings and calls
-   the widget `setText` slot unconditionally, even when the text didn't change →
+   the widget `setText` slot unconditionally, even when the text did not change →
    redraw/flicker.
 2. **Name field flaps between frequency and PS** — when the PS buffer is empty it
    formats the *frequency* ("101.5") into `m_pStationName`; when PS is present it
@@ -70,7 +70,7 @@ Proven clunk sources:
    consumer not traced).
 
 **This matches the user's report** ("expects only a station name; field short;
-garbles with no live scroll"): the display is PS-centric, RadioText isn't scrolled,
+garbles with no live scroll"): the display is PS-centric, RadioText is not scrolled,
 and dynamic-PS stations strobe.
 
 **Fixability — bigger than the constant patches.** Every improvement is an
@@ -81,7 +81,7 @@ riskier and harder than the band-plan/media constant flips:
 - **Hold last-good PS** for a few seconds instead of reverting to frequency →
   stops the flap. Needs a small timer/cache.
 - **Possible cheap mitigation:** raising the `"Non RDS detect (sec)"` timeout if
-  it's a simple constant (unverified) could reduce the flap with minimal risk.
+  it is a simple constant (unverified) could reduce the flap with minimal risk.
 - **True RadioText scrolling marquee:** the largest change (no scroll widget to
   reuse); a cheaper partial is widening the RT field or timer-cycling RT in chunks.
 
@@ -122,7 +122,7 @@ plugins. Key components: `usr/bin/media_player`, `usr/lib/librace_iface.so`
 ### The gate
 
 > **Not to be confused with:** this is the *static, global* capability mask,
-> already patched and shipped (see below). There's a separate, *per-drive,
+> already patched and shipped (see below). There is a separate, *per-drive,
 > content-dependent* "no playable files" bug — a drive with only M4A files
 > shows no playable media until another format like MP3 is added alongside it
 > — fully documented in `docs/enumeration-gate.md`. That one is NOT fixed by
@@ -138,7 +138,7 @@ is invalid"`) is what actually limits what's browsable/playable. So the missing
 formats are **present-but-not-enabled**, gated by that one config.
 
 ### Per requested format
-| Format | Status | What's needed |
+| Format | Status | What is needed |
 |---|---|---|
 | **AAC** | ✅ already works | nothing |
 | **MP4 / M4A** (AAC-in-MP4) | enableable | decoders+demux+`media_player` paths present; add to the supported-formats config |

@@ -71,24 +71,24 @@ code to pick one of ~10 canned error strings. `"No playable files"` (string at
 This function is **just a renderer** — tracing who actually *sets*
 `singleton+0x2074` hit a wall: the singleton accessor (`FUN_000d82e0`, a
 lazy-init allocating a 0x2764-byte object) has **190+ call sites** across the
-whole binary (it's a large generic app-state object, not scoped to
+whole binary (it is a large generic app-state object, not scoped to
 USB/media), and `FUN_0023edb8` itself has 0 resolved callers (2 unresolved
 indirect refs, consistent with Qt signal/slot dispatch). **Abandoned this
 path** in favor of tracing the actual VMF message instead (see below) — much
 more tractable.
 
 Also ruled out as a red herring: `opt/hmi` has its own separate
-`LOG_PREF`/`ALLGO_MLC -l1` logging-verbosity env var — traced fully, it's the
+`LOG_PREF`/`ALLGO_MLC -l1` logging-verbosity env var — traced fully, it is the
 **MirrorLink** subsystem's own log level (`mlc_set_log_preference`,
 `QMetaType::registerType`/`QObject::connect` wiring for `MLC_CallbackEvent`
-etc.), completely unrelated to USB/media enumeration. Don't waste time on it.
+etc.), completely unrelated to USB/media enumeration. Do not waste time on it.
 
 ### Step 2 — opt/media: the VMF message and the "found nothing" check
 
 Reproduced live in the emulator with a working serial console (see below): the
 actual UI-visible chain is `opt/media` sending VMF `MSG_MEDIA_APP_ERROR_TYPE_RET`
 with params `(2, 3)`, received by `opt/hmi`'s `VMediaProxy::HandleMediaError`,
-which calls `SwitchToNoMediaMode` — that's what flips the UI into "no playable
+which calls `SwitchToNoMediaMode` — that is what flips the UI into "no playable
 files" mode. Serial log excerpt (M4A-only SD card):
 
 ```
@@ -121,7 +121,7 @@ if ((bVar1 & 0x3e) == 0 && (param_1[4] & 3) == 0) {   // no other category bits 
 ```
 If **every** bit in `bVar1` is clear, the device is declared to have no
 playable media, regardless of how many files are actually on it — i.e. this
-function doesn't compute anything about the drive itself, it just relays a
+function does not compute anything about the drive itself, it just relays a
 verdict it was handed in the group=4/sub=1 message.
 
 **Patch attempts, both tested live in the emulator (NOT applied to the real
@@ -129,7 +129,7 @@ patcher/builds — emulator-only prototypes):**
 
 1. First attempt: made the branch at `0x1a428` unconditional. **Worse** — it
    also skipped a `MOUNT_MODE_RET` notification the HMI's state machine needs,
-   leaving the UI stuck on "Loading…" forever. Reverted. **Don't repeat this
+   leaving the UI stuck on "Loading…" forever. Reverted. **Do not repeat this
    approach.**
 2. Second attempt: NOP'd just the `bl FUN_00015ac0` call at vaddr `0x1a524`
    (file offset `0x14524` in that session's stock `opt/media`). Result:
@@ -172,7 +172,7 @@ same bit-numbering space as `race_bfw_init`'s mask from `docs/rds-and-media.md`.
 **Where the trail went cold:** traced the `INSERT INTO AUDIO(...Content_Type,
 Object_Format...)` statement to `batch_insert_record` (fully decompiled) — but
 that function only *copies* an already-computed `Object_Format`/`Content_Type`
-pair from an entry struct built *before* it's called. The actual per-file
+pair from an entry struct built *before* it is called. The actual per-file
 classification (filename/extension -> format bit, during the directory scan)
 happens further upstream, in a function **not yet located** — most likely
 `devicemanager`'s own IPC-server-side scan-request handler (the mirror image
@@ -182,11 +182,11 @@ of where tracing started, `opt/media`'s `eDevMgrGetEntries` caller).
 
 `bVar1`'s bit layout (bit 0 + mask `0x3e` for "other" categories) smells like
 a coarse media-category classifier, computed by whatever handles the scan
-request. If it's a cheap pre-GStreamer extension or magic-byte sniff with its
+request. If it is a cheap pre-GStreamer extension or magic-byte sniff with its
 own small **static table of recognized extensions** — separate from both the
 `0x7ff` capability mask and the PLAY-time `pfw_validate_playscope_parameters`
 validator (see "Call chain for the enumeration gate" context in project
-memory) — there's a real chance the fix is simply **adding `.m4a` (and maybe
+memory) — there is a real chance the fix is simply **adding `.m4a` (and maybe
 `.flac`/`.wav`) to that table**: a config/data patch, not another code-logic
 patch. This fits the overall pattern across this whole project: FLAC/WAV/M4A
 were added to the engine's capability mask and the tag-parser roster at some
@@ -209,8 +209,8 @@ excluded somewhere in the aggregate check `opt/media`'s
 `media_spt_analyze_media_type` does (the `bVar1`/`param_1[4]&3` logic in Step 2
 above) — the exact mechanism of *why* bit `0x10` fails that check was **not**
 fully resolved (a static re-reading of that logic suggested bit 4 should pass,
-which doesn't match the empirical result — something about how the aggregate
-bitmask gets built doesn't match the model yet).
+which does not match the empirical result — something about how the aggregate
+bitmask gets built does not match the model yet).
 
 **The fix that was tested and validated end-to-end:** changed the `m4a`
 entry's format-bit field — **vaddr `0x71198`, file offset `0x61198`
@@ -246,26 +246,26 @@ even though the file now enumerates and plays correctly.
 Two ways forward, not yet decided:
 1. **Ship this patch as a validated stopgap** if playback/enumeration working
    matters more than correct M4A tag display right now. Playback itself is
-   unaffected (that's `media_player`'s own fix, documented in
+   unaffected (that is `media_player`'s own fix, documented in
    `docs/m4a-aac-ogg-decode-fix.md`, and is independent of this table).
 2. **Do one more RE pass**: keep `m4a` at its correct format bit `0x10`, and
    instead find (and widen/fix) whatever specifically excludes bit `0x10` in
    `opt/media`'s aggregate check — the cleaner fix, but the exact mechanism
-   wasn't pinned in this pass.
+   was not pinned in this pass.
 
 Not yet applied to `tools/rcd330_patcher.py` or any real build — validated
 only inside the disposable emulator rootfs
 (`/tmp/claude-fork-m4a-sdtest/devmgr_patch/`, ephemeral).
 
-### Correction (2026-12-08): the format-bit-collision patch above is unnecessary — don't ship it
+### Correction (2026-12-08): the format-bit-collision patch above is unnecessary — do not ship it
 
 The owner caught the key flaw empirically: **when an MP3 is present alongside M4A,
 the M4A files get tag-parsed with the CORRECT M4A parser**, not the MP3/ID3
-one. That's only possible if `devicemanager`'s per-file classification
+one. That is only possible if `devicemanager`'s per-file classification
 (`m4a` -> `format_bit 0x10`) is correct in BOTH the working and broken case —
 so the bug was never in that extension table at all, and the `0x10`->`0x01`
 patch above, while it does work, causes unnecessary metadata collateral
-damage that a correct fix wouldn't have. **Do not port that patch.**
+damage that a correct fix would not have. **Do not port that patch.**
 
 ### `bVar1` is NOT a stored per-device aggregate — live-debugging finding (2026-12-08)
 
@@ -307,7 +307,7 @@ separately. **Next step, once a fresh GDB session is viable again:** repeat
 the exact same breakpoint+capture on an M4A-only drive's Source-selection
 action (not just its boot-time probe) to see what `bVar1` value (if any)
 gets sent there, then trace `0x27458`'s own caller to find what actually
-*decides* that payload value — that's the real fix target. If live
+*decides* that payload value — that is the real fix target. If live
 debugging stays unavailable, fall back to statically tracing "what sends a
 VMF message to `media_spt_analyze_media_type` with `[2]=0x02`" instead of
 the old, now-disproven aggregate-bitmask search.
@@ -343,7 +343,7 @@ functions (named via their own log strings:
 audio,power}`), plus a separately-named iPod/IAP2 cluster. All 9 (+3) were
 fully decompiled. **Every one sets its internal type byte via an explicit
 literal `mov`, never a passthrough of the external VMF group/event id** — so
-the "maybe it's a wire-protocol passthrough, chase `opt/hmi`" hypothesis
+the "maybe it is a wire-protocol passthrough, chase `opt/hmi`" hypothesis
 from above is **disconfirmed**. Full mapping of every value in the
 `0x85`-`0x9a` range:
 
@@ -382,7 +382,7 @@ breakpoint hit's actual PC/backtrace. **Next step once live debugging is
 available again: re-attach and confirm the outer dispatch value directly**
 before chasing self-generated-event theories further.
 
-### Live-debug session (2026-12-08, continued): `0x88` re-confirmed live again; found the real reason the "parallel dispatch" fix doesn't work
+### Live-debug session (2026-12-08, continued): `0x88` re-confirmed live again; found the real reason the "parallel dispatch" fix does not work
 
 Rebooted fresh (new QEMU instance, `-s -S` + `-qmp` + VIP control socket all
 together), re-attached GDB, set a hardware breakpoint at `media_spt_analyze_
@@ -390,12 +390,12 @@ media_type` (`0x1a3a4`). **Re-verified the exact same boot-probe pattern as
 every prior run**: 4 fast, genuine hits (prologue byte-confirmed each time:
 `push {r4,r5,r6,r7,r8,lr}`), all reading `bVar1=0x40` at `r0+2` (raw bytes
 `03 00 40 00 00 48 00 00`) — this is now confirmed consistent across at least
-3 independent boots this session, strengthening confidence it's a fixed,
+3 independent boots this session, strengthening confidence it is a fixed,
 content-independent startup probe, not noise.
 
 **New finding before the real event: a one-time "Look! Safe to move?" driving
 disclaimer overlay blocks the UI on a truly fresh boot**, with a dismiss "X"
-button at approximately screen pixel `(745, 40)` (800x480). This wasn't hit
+button at approximately screen pixel `(745, 40)` (800x480). This was not hit
 in the earlier non-GDB navigation-verification pass, likely because that run
 happened to wait long enough before interacting that the overlay had already
 cleared on its own. **Next attempt should dismiss this (or wait it out)
@@ -425,7 +425,7 @@ independently, **then** issue the `gdb_console continue` call separately.
 This gives a genuinely independent OS-level process that keeps running and
 injecting input regardless of what the blocking `continue` tool call is
 doing, rather than relying on same-message tool parallelism that this
-harness doesn't appear to provide for a long-blocking MCP call alongside a
+harness does not appear to provide for a long-blocking MCP call alongside a
 synchronous Bash call. Not yet tested — REA wedged again before this could be
 tried; needs another session restart first.
 
@@ -435,7 +435,7 @@ approach that worked once earlier this session.
 
 ## RESOLVED (2026-12-08): the format-bit translator in `opt/media` drops M4A
 
-### What type `0x88` actually is
+### Meaning of type `0x88`
 
 Not VMF at all, and not from another process. `media_app_message_dispose_handler`'s
 own log strings label it: `"media vmf  media maplayer message incoming"` /
@@ -529,14 +529,14 @@ enumerate would only trade one error for another.
 
 ## Tooling notes specific to this investigation
 
-- Reproduced via a FAT32 SD image (QEMU's `-drive if=sd,...`) — USB itself isn't
+- Reproduced via a FAT32 SD image (QEMU's `-drive if=sd,...`) — USB itself is not
   emulatable (no USB host controller model), but SD and USB go through the same
   `race_daemon`/`mdev` mount path on real hardware, so SD-in-emulator is a valid
   stand-in.
 - The emulator's serial console only became useful for this because of a
   separate fix (console-mirror for `libmedia_fixes.so`-redirected stdio) — see
   [[reference-rcd330-emulator]] in project memory, and commit `cf99530` in
-  `ergosteur/rcd330-fw` (our fork of `dmaniaa/rcd330-fw`).
+  `ergosteur/rcd330-fw` (the project's fork of `dmaniaa/rcd330-fw`).
 - Real test-media files (not synthesized tones) live in `test-media/`
   (gitignored — real copyrighted audio from the owner's library, kept out of git).
 - **Live capture without an interactive debugger:** `tools/emu/capture.sh

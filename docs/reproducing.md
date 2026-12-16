@@ -4,18 +4,18 @@ Everything needed to continue this work on another machine. Nothing proprietary
 or copyrighted is in git (firmware, vendor binaries, music), so a clone needs a
 few inputs fetched or supplied; each is listed here with how to get it.
 
-## What is in git vs. what you supply
+## Content of the repository and inputs to be supplied
 
 | Thing | In git? | How to get it |
 |---|---|---|
 | Patcher, shim source, harness, docs | yes | this repo |
-| Stock firmware `.tar` (e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar`) and the Korea font patch tar | no | supply your own; any path |
+| Stock firmware `.tar` (e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar`) and the Korea font patch tar | no | supplied by the user; any path |
 | `extracted/debian-gst-plugins/*.so` (3 Debian wheezy ARMEL libraries) | no | `tools/fetch_gst_dropins.sh` (pinned URL + SHA-256) |
 | `extracted/media-fixes-shim/libmedia_fixes.so` | no (built) | `tools/build_shim.sh` (needs zig) |
-| `extracted/zig/` (zig 0.17.1 compiler) | no | `tools/fetch_zig.sh` (pinned URL + SHA-256), or your own zig |
+| `extracted/zig/` (zig 0.17.1 compiler) | no | `tools/fetch_zig.sh` (pinned URL + SHA-256), or an installed zig |
 | Built firmware (`builds/*.tar`) | no | run the patcher (below) |
 | Emulator | separate repo | `ergosteur/rcd330-fw` fork, see below |
-| Test audio, SD images (`test-media/`) | no | your own files + `tools/emu/make_sd.sh` |
+| Test audio, SD images (`test-media/`) | no | any audio files + `tools/emu/make_sd.sh` |
 
 ## 0. The wizard (all of the below in one command)
 
@@ -247,7 +247,7 @@ screen (stock 5532; see `docs/firmware-packages.md`). 5.9.9.23 = NA end-user bui
 **Debug vs end-user builds.** By default `--ffmpeg-media` produces a *debug* build
 (`…ffmpeg-dbglog…`): GStreamer and stdout/stderr logs for `media_player`, `opt/hmi`
 and `opt/media` are written to `/tmp/gst_logs` and copied to any inserted USB
-stick (never the SD slot, see `docs/media-decode-debugging.md`) — what you want when something fails in the car. Add `--no-debug-logs` for an
+stick (never the SD slot, see `docs/media-decode-debugging.md`) — the build to use when something fails in the car. Add `--no-debug-logs` for an
 *end-user* build (`…ffmpeg…`): same playback fixes, no logging, no log-copy loop,
 and `opt/hmi` stays byte-identical to stock unless `--rds-below` is given (`opt/media` gets only its byte
 patches). The switch inside the shim is the marker file
@@ -349,7 +349,7 @@ the unit boots to the UI, but the scenarios are **not** back to working:
   coding. The SD tap missed because SD card is now the first row of the source popup
   (`tap 150 182`; it was `150 244`, which is now the greyed-out USB row).
   With the tap fixed the SD source is selected but the page stays on "Loading..." for the
-  40 s we waited and no track plays (last HMI step logged:
+  40 s of waiting and no track plays (last HMI step logged:
   `AUDIO_CM_BUILD_SOURCE_CONNECT_REQUEST`). Cause not found; the SD playback check still
   does not pass.
 - `TUNER <freq> <PS>`, the tune arrows, the band button and `ENC TUNE` had no visible
@@ -357,13 +357,13 @@ the unit boots to the UI, but the scenarios are **not** back to working:
   lines, with either the stock or the NA `vipImage.bin`. Cause not found. So the band-plan
   comparison in the emulator (`ui_bandplan.sh`, `vip_tune_sweep.py`) has **not** produced a
   result yet, and `ui_tuner.sh` (RDS name test) no longer works.
-- Upstream's own launcher (`run_rcd330.sh --headless`) gave a black screen with our build.
+- Upstream's own launcher (`run_rcd330.sh --headless`) gave a black screen with this project's build.
 
 Everything above this section describes the harness as it worked before the merge.
 
 ### Two VIP modes: `EMU_VIP=sim` and `EMU_VIP=real`
 
-> Superseded in part: since the pss fix ("Why real-VIP mode stalled" below) `EMU_VIP=real`
+> Superseded in part: since the pss fix ("Cause of the real-VIP mode stall" below) `EMU_VIP=real`
 > is the default and plays media; the description of real mode's stall here is history.
 
 `capture.sh` now has two modes, because the real-VIP emulation does not yet do what the
@@ -397,16 +397,16 @@ to keep one; no change), language, the power-state cycle (`WS_RUNNING` and
 ### Language race (2026-12-15)
 
 > Superseded: there is no race in the HMI. The language block went unread because `pss`
-> had crashed ("Why real-VIP mode stalled" below); with the shim fixed, 21 of 21 boots read
+> had crashed ("Cause of the real-VIP mode stall" below); with the shim fixed, 21 of 21 boots read
 > it and came up in English without the hmi patch. The run table and patch description
 > below are kept as history.
 
-Under the merged emulator the unit usually boots in zh_CN (tofu glyphs, as most of our
+Under the merged emulator the unit usually boots in zh_CN (tofu glyphs, as most of the
 builds carry no Chinese font). Upstream documents the mechanism for the 5624 `hmi` in
 rcd330-fw `docs/hmi-internals.md` ("Language"): the HMI starts at language index 1
 (zh_CN) and picks the real one once, early in boot, from the reply to a read of the
 `HMI_SYSTEM_SETUP_PSS_NEWBLK` settings block; the outcome depends on boot timing. Not
-re-derived in our 5532 PQ `hmi`; what follows is what we observed.
+re-derived in the 5532 PQ `hmi`; what follows is what was observed.
 
 Confirmed by runs (each row is one boot, radio page screenshot):
 
@@ -421,10 +421,10 @@ Confirmed by runs (each row is one boot, radio page screenshot):
 
 So identical configurations give both results: it is a race, and neither the coding nor
 upstream's `"language": "en_US"` pre-seed (`tools/emu/coding_en.json`, passed to
-`build_rootfs.sh --coding-file`) settles it for our firmware. Also without effect after
+`build_rootfs.sh --coding-file`) settles it for this firmware. Also without effect after
 boot: `LANG 1 <1|2|3>` on the VIP control port, and `IGN 0` / `IGN 1` (no second
 `OnSendPSSReadSystemSetupStatusRequest` in the serial log). The seeded block has the size
-our `opt/pss` expects (block table entry: 0x1c bytes total, 2 copies), so a wrong block
+the 5532 `opt/pss` expects (block table entry: 0x1c bytes total, 2 copies), so a wrong block
 size is ruled out. Hypothesis, not verified: the read is answered "not ready" (pss status
 10, which the stock HMI ignores per upstream) more often now that a real VIP image boots
 alongside.
@@ -436,7 +436,7 @@ alongside.
 block 75 is ever logged**, so nothing overrides the built-in default, index 1 = zh_CN. In
 the reply-less boots the request is sent later in boot (after the other PSS replies have
 started) and sits next to `VMF sendto: Connection refused` lines; why the reply is lost
-was not traced. Our 5532 PQ `hmi` has this code at the same addresses upstream documents
+was not traced. The 5532 PQ `hmi` has this code at the same addresses upstream documents
 for 5624 (`0x1c5a90`, `0x509b0`, `0x50abc`, `0x531a8`, `0x60e3c`). This supersedes the
 "not ready / status 10" hypothesis above: there is no reply at all, not a status-10 one.
 
@@ -466,7 +466,7 @@ boots to the radio page with empty presets. Other knobs added: `EMU_CODING` (cod
 default `tools/emu/coding_en.json`; the rootfs cache is rebuilt when its hash changes) and
 `VIP_PLATFORM=pq|mqb` (VIP coding globals; default pq).
 
-### Why real-VIP mode stalled: `pss` crashed in rcd330-fw's HAL shim (root cause, fixed 2026-12-15)
+### Cause of the real-VIP mode stall: `pss` crashed in rcd330-fw's HAL shim (root cause, fixed 2026-12-15)
 
 Everything listed above as broken in real-VIP mode (language race, SD "Loading...", dead
 tuner) had one cause. This supersedes the hypotheses in the sections above ("VIP does not
@@ -488,7 +488,7 @@ Confirmed chain, each step observed:
    `shim_open_impl()`, but the compiler inlined `open_virtual_mtd5()` ->
    `mtd5_fill_ff()` into it, and that function has `uint8_t ff_buf[4096]`, so *every*
    `open()` in every process reserved 4.4 KB. Introduced by upstream commit `622bba0`
-   ("virtual /dev/mtd5 & /dev/mtd0", 2026-12-13), one of the six commits we merged; the
+   ("virtual /dev/mtd5 & /dev/mtd0", 2026-12-13), one of the six commits merged; the
    pre-merge shim did not have it. (The earlier wording here, "128-byte buffer ... those
    extra frames do not fit", was a guess from the source and is superseded by this.)
 2. With pss dead, the HMI's later settings reads get no reply (the "Language race": early
@@ -540,7 +540,7 @@ patch (`EMU_STOCK_LANG=1`), 5.9.9.29:
 
 **Stock 5624 is affected too (2026-12-15).** Upstream's bundled
 `original-fw/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar`, unpatched, one boot each, pss under
-the core-dump wrapper, `--fakesink` only (`--gst-logs` needs our `libmedia_fixes.so` and
+the core-dump wrapper, `--fakesink` only (`--gst-logs` needs `libmedia_fixes.so` and
 makes `emu_overlay.sh` stop on stock firmware):
 
 | Shim | pss | Status-3 keepalives | VIP | SD playback |

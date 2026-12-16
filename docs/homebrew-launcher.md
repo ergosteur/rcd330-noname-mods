@@ -13,7 +13,7 @@ system info reports, environment dump to USB. It is a patcher option now
 (the baseline patch set of `docs/reproducing.md` plus `HB`).
 
 Goal: a "homebrew launcher" in the style of a jailbroken console. A key chord on the
-faceplate opens our own menu, which runs our own tools and later programs from the SD
+faceplate opens a separate menu, which runs the project's tools and later programs from the SD
 card, without touching CarPlay / Android Auto and without adding a health-monitored
 process.
 
@@ -557,8 +557,8 @@ Source: `rcd330_env/env_004.txt` and `homebrew/reports/` from the owner's USB dr
 (kept outside git in `test-media/unit-reports/2026-12-16_5.9.9.36/`). Not yet worked
 through completely; findings so far:
 
-- **What fills `/tmp`: our own debug logs.** `/tmp/gst_logs/` held 4.8 MB of
-  `gst_NNNN.log` after seven tracks. `/opt/lib/media_fixes.debug` (empty, dated with our
+- **What fills `/tmp`: the media shim's debug logs.** `/tmp/gst_logs/` held 4.8 MB of
+  `gst_NNNN.log` after seven tracks. `/opt/lib/media_fixes.debug` (empty, dated with the
   build timestamp) is still on the unit from an early debug build: a firmware update
   overlays files and does not remove ones missing from the package, so every later
   release build kept logging. Fixed in 5.9.9.38: `libmedia_fixes.so` only logs when the

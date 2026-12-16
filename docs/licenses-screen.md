@@ -1,4 +1,4 @@
-# The HMI "Copyright information" screen, and notices for what we add
+# The HMI "Copyright information" screen, and notices for added components
 
 **Status (2026-12-08): mechanism identified; option 1 below is implemented**
 (notice files shipped in the firmware from AP_VER 5.9.9.17 on). **The on-screen page is
@@ -38,7 +38,7 @@ patchelf shift).
   the Apache preamble with its own watermark (see the `rcd330-fw` repo,
   `docs/diff-5624-vs-5532.md`).
 
-## What we add to the firmware, and its licences
+## Components added to the firmware, and their licences
 
 | Component | Origin | Licence | Already on the screen? |
 |---|---|---|---|
@@ -47,7 +47,7 @@ patchelf shift).
 | `libogg.so.0` | Xiph.Org libogg 1.3.0, Debian wheezy armel build | BSD 3-clause (Xiph.Org Foundation) | **no** — the only BSD-style text shown is OpenSSL/SSLeay's, which names different copyright holders |
 | `libmedia_fixes.so` | this repo, `tools/media_fixes_shim.c` | this repo's own code | n/a |
 
-Stock firmware components we merely *start using* (`asfdemux` from
+Stock firmware components that are merely *put to use* (`asfdemux` from
 gst-plugins-ugly, `ffdec_*` from gst-ffmpeg) were already shipped by the vendor.
 
 Debian is the builder/packager of the three binaries, not a licensor; naming it
@@ -57,7 +57,7 @@ binaries and their exact source packages are identified in
 LGPL "where is the source" question is answered: Debian's archive carries the
 matching source packages).
 
-## What ships now (option 1, chosen 2026-12-08)
+## Shipped state (option 1, chosen 2026-12-08)
 
 `--ffmpeg-media` adds `/opt/licenses/` to the firmware, copied from
 `tools/licenses/` in this repo: `NOTICE.txt` (what was added, exact Debian

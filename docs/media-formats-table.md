@@ -54,8 +54,8 @@ ALAC do not; see notes), and the mask controls *enumeration*, not decode.
 - **Car result 2026-12-08 (5.9.9.20/21):** ALAC, MP3, FLAC, M4A (with Korean tags) play; **WMA does not** (parked by the owner's choice, see `docs/wma-opensource-fix.md`). The WMA ✅ in the table is emulator-only.
 - **Superseded 2026-12-08 for ALAC and WMA:** both fixed in the emulator, in the AP_VER 5.9.9.16 build, awaiting a car test — see `docs/alac-m4a-fix.md` and `docs/wma-opensource-fix.md`. The ALAC row and note here predate that; `ffdec_alac` does ship and is now used via the shim. Car-confirmed on 5.9.9.14: MP3, FLAC, WAV, AAC-in-M4A.
 - **ALAC: no decoder at all.** `race_mp_config.xml` has **no `alacdec` role** (contrary
-  to the earlier "`ffdec_alac` ships" note). ALAC-in-M4A *lists* (it's an `.m4a`) and the
-  tag scan reads it fine, but there is nothing to decode it, so it won't play. Enabling
+  to the earlier "`ffdec_alac` ships" note). ALAC-in-M4A *lists* (it is an `.m4a`) and the
+  tag scan reads it fine, but there is nothing to decode it, so it will not play. Enabling
   it would need both an `alacdec` role and `media_player` codec routing (parked).
 - **Emulator screencast (2026-11-28) confirmed the enumeration/decode split:** every
   exposed format (MP3, AAC, OGG, WMA, FLAC, WAV, ALAC, M4B, and the real AAC/ALAC
@@ -71,14 +71,14 @@ ALAC do not; see notes), and the mask controls *enumeration*, not decode.
 mask (`9` = audio + playlist only) disables the video and image categories, and the
 HMI has no video/photo player (the video codecs that ship serve the reverse camera /
 AUX input, not a file browser). Enabling those masks would only list files the UI
-can't present, so they were left off.
+cannot present, so they were left off.
 
 ### Scoping: what adding video/image would involve (PARKED)
 
 Fundamentally different from the audio enable. Audio was *unlocking already-wired-up
 functionality* (decoder+pipeline+browser+controls all existed; stock just masked
 formats off). Video/image have **no player/viewer UI and no decode→display path at
-all** — never built for this product. So it's "build a missing feature in a
+all** — never built for this product. So it is "build a missing feature in a
 source-less 9.8 MB Qt4/IGDT binary," not a patch.
 
 Layers needed (✅ feasible / 🔴 hard wall):
@@ -91,15 +91,15 @@ Layers needed (✅ feasible / 🔴 hard wall):
 3. **Decode → display surface** — 🔴 video needs a V4L2 overlay / GL texture
    composited with the GLES/IGDT UI (HW can — the reverse camera uses a V4L2
    overlay — but that path is camera-special-cased, not a file player); image
-   rendering into IGDT doesn't exist.
-4. **Player/viewer UI page** — 🔴 a video player / image viewer page doesn't exist;
+   rendering into IGDT does not exist.
+4. **Player/viewer UI page** — 🔴 a video player / image viewer page does not exist;
    adding a new page to the closed Qt4/IGDT binary is the wall.
 
 Layers 1–2 are feasible; 3–4 are the expensive, likely-impractical part. **Flipping
 the mask alone just makes files appear in the browser with nothing behind them**
 (select → no-op/error/instability). Note: "video on screen" already exists via
 CarPlay/Android Auto/MirrorLink projection and the reverse camera — only *local-file*
-playback is missing, and that's the part with no UI.
+playback is missing, and that is the part with no UI.
 
 **Parked.** Not worth a binary-patch attempt (blocker is a missing UI, not a codec).
 Realistic path = a custom/replacement media UI (large; the dmaniaa "alternative HMI"

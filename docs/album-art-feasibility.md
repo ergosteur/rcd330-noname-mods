@@ -45,7 +45,7 @@ Recommended route, in two independent halves:
 
 ## Binaries analysed
 
-All from the staged rootfs of our build
+All from the staged rootfs of build
 `std_plus_pss-6.5inch_5533NA-D_VW_PQ_ROW_DBG-ffmpeg+NAfreq+KRfont+RDSline_5.9.9.29`
 (`~/github/rcd330-fw/build/cache/<that name>_810663820/stage`). These are the patched
 files (extra `DT_NEEDED`, extra load segment at `0x6000`), so hashes differ from stock.
@@ -57,15 +57,15 @@ files (extra `DT_NEEDED`, extra load segment at `0x6000`), so hashes differ from
 | `usr/bin/media_player` | `a35f64be8c5492e5` | EXEC | file VAs |
 | `usr/lib/librace_iface.so` | `9cb0f3cff159fa4b` | DYN | symbol values (Ghidra shows them `+0x10000`) |
 
-Every hmi function I compared sits at the same address as in rcd330-fw's 5624
+Every hmi function compared sits at the same address as in rcd330-fw's 5624
 decompilation (`0xa55a0`, `0x71fec`, `0xd9360`, `0x133734`, `0x325728`), so 5624
-addresses from `~/github/rcd330-fw/docs/hmi-internals.md` appear to carry over to our
+addresses from `~/github/rcd330-fw/docs/hmi-internals.md` appear to carry over to this
 hmi. That is an observation on five functions, not a proof for the whole binary.
 
 Tools: Ghidra 12.1.4 (through the `rea` tools and a headless decompile dump),
 `strings`, `readelf`, `rizin`.
 
-## 1. Is there a stock cover-art path?
+## 1. Stock cover-art path
 
 ### Confirmed: the RACE library can extract embedded art
 
@@ -109,8 +109,8 @@ Tools: Ghidra 12.1.4 (through the `rea` tools and a headless decompile dump),
   `Bmp=1,jpeg=2,png=4,gif=8,tiff=16,raw RGB565 = 32,All=63`,
   `Error :: Get_play_track_albumart_info  is supported only for audio file.`
 
-Not traced: the body of `pfw_fs_get_play_track_albumart_info` (a local function; I did
-not locate it in the PIC code), and whether the FLAC parser handles `PICTURE` blocks.
+Not traced: the body of `pfw_fs_get_play_track_albumart_info` (a local function; it was
+not located in the PIC code), and whether the FLAC parser handles `PICTURE` blocks.
 
 ### Confirmed: `opt/media` has a handler that dumps the playing track's art to a file
 
@@ -155,8 +155,8 @@ The other `album art` string in `opt/media`,
 (`iap2_playback_info_iAP2_nowplaying_album_art_callback`), is the iPod (iAP2) path and
 also only logs.
 
-Not determined: whether anything in `opt/media` ever sends SPT request 4/`0x46`. I did
-not find a sender, but the search was not exhaustive. It does not change the conclusion.
+Not determined: whether anything in `opt/media` ever sends SPT request 4/`0x46`. No
+sender was found, but the search was not exhaustive. It does not change the conclusion.
 
 ### Confirmed: hmi has no album-art message and no image slot on the media page
 
@@ -207,14 +207,14 @@ So the mechanism for a runtime image exists, but a kind-8 node has to be present
 screen's static scene tables, and the media overview screen (`0x52`) uses a kind-3
 state node instead. Adding a node means editing compiled scene tables: not a small patch.
 
-Not done: I did not parse the scene tables to prove that screen `0x52` contains no
+Not done: the scene tables were not parsed to prove that screen `0x52` contains no
 kind-8 node. The statement rests on the provider callback having no media case.
 
 ## 2. Where the current track's path lives
 
 ### Confirmed
 
-- **In `media_player`, as a URI.** Our shim already interposes
+- **In `media_player`, as a URI.** The media shim already interposes
   `gst_discoverer_discover_uri(disc, uri, err)` (`tools/media_fixes_shim.c`,
   `uri_is_alac`), and `media_player` is started fresh per track and runs the discoverer
   before playback (`docs/alac-m4a-fix.md`). The `file://` URI is the full path. This is
@@ -233,15 +233,15 @@ kind-8 node. The statement rests on the provider callback having no media case.
   without disturbing hmi. Not examined. With the URI available in `media_player` there
   is no need to.
 
-## 3. Does the GStreamer pipeline already extract embedded pictures?
+## 3. Embedded picture extraction in the GStreamer pipeline
 
 ### Confirmed
 
 - The tag libraries decode pictures into buffer tags:
   `usr/lib/libgsttag-0.10.so.0.25.0` contains `APIC`, `METADATA_BLOCK_PICTURE`,
   `gst_tag_image_data_to_image_buffer`, `gst_tag_list_add_id3_image`.
-  Users: `libgstid3demux.so` (`gst_tag_list_from_id3v2_tag`), our drop-in
-  `opt/gstplugins/libgstisomp4.so` (`covr`, `gst_tag_image_data_to_image_buffer`), our
+  Users: `libgstid3demux.so` (`gst_tag_list_from_id3v2_tag`), the drop-in
+  `opt/gstplugins/libgstisomp4.so` (`covr`, `gst_tag_image_data_to_image_buffer`), the
   drop-in `libgstogg.so` and `libgstaudioparsers.so` (flacparse:
   `gst_tag_list_from_vorbiscomment_buffer`, `gst_tag_list_add_id3_image`),
   `libgstasf.so` (`WM/Picture`, `gst_tag_list_add_id3_image`).
@@ -271,12 +271,12 @@ So an interposer on `gst_tag_list_foreach` in the shim (same pattern as the exis
 `gst_discoverer_discover_uri` interposer) can call
 `gst_tag_list_get_buffer_index(list, "image", 0, &buf)`, fall back to
 `"preview-image"`, and write the buffer's bytes to a file. The bytes are the original
-JPEG / PNG. No tag parser of our own is needed, and it covers MP3, M4A, FLAC, OGG and
+JPEG / PNG. No separate tag parser is needed, and it covers MP3, M4A, FLAC, OGG and
 WMA through the demuxers already in the build.
 
 ### Hypothesis / not verified
 
-- That the tags actually arrive at run time for each format. Our test clips were made
+- That the tags actually arrive at run time for each format. The test clips were made
   with `ffmpeg -vn` or without art, so no file with embedded art has been played in the
   emulator. In particular: the playback pipeline is built by hand from
   `etc/race_mp_config.xml` roles (`id3_demuxer` = `id3demux`, `quicktime_demuxer` =
@@ -300,7 +300,7 @@ shim already runs there; keep the frames small and do nothing in constructors.
 
 ### (b) Hook inside hmi that replaces the tile texture: recommended
 
-What the binary gives us (confirmed):
+What the binary provides (confirmed):
 
 - hmi renders with OpenGL ES 2 through Vivante's fb EGL (`fbGetDisplayByIndex`,
   `fbCreateWindow`, `eglSwapBuffers`), not through Qt painting.
@@ -357,7 +357,7 @@ scenario).
 Needed: the data half, plus in `hb_launcher` a loop that decodes the art with stb_image
 and paints it over the tile rectangle. To know when the tile is on screen without
 touching hmi, sample the framebuffer: paint only while the tile's border pixels (known
-from the decoded `_ovg.bin`) or our own last painted art are at the tile position.
+from the decoded `_ovg.bin`) or the art painted last are at the tile position.
 
 Unknowns and what could go wrong:
 
@@ -411,14 +411,14 @@ mistake breaks every screen.
 3. Texture replacement in the `eglSwapBuffers` hook; emulator screenshots.
 4. Only if 3 fails: the fb overlay in the launcher.
 
-## What was not checked
+## Items not checked
 
 - Nothing was executed; every "should work" above is from static reading.
 - `pfw_fs_get_play_track_albumart_info` body, RACE FLAC picture support.
 - Sender of SPT request 4/`0x46` in `opt/media`.
 - Scene tables of screen `0x52` and the state table of node `0x3000c5e`.
 - hmi functions `0x22a5e0`, `0x1fa478`, `0x326e4c` (runtime-image consumers), and the
-  look-and-feel page beyond its strings: my decompile dump of hmi was stopped at about
+  look-and-feel page beyond its strings: the decompile dump of hmi was stopped at about
   `0x1dc000`, later addresses were only looked at with `rizin`.
 - Bluetooth audio (AVRCP cover art), CarPlay / Android Auto: out of scope.
 

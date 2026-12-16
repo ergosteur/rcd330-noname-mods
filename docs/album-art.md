@@ -9,14 +9,14 @@ of `--homebrew`. Builds carrying it: 5.9.9.31 (baseline + `Art`), 5.9.9.32 to 5.
 (baseline + `Art` + `HB`; 37 is the current one, with the album art part unchanged since 35).
 
 The study that preceded this is `docs/album-art-feasibility.md`. Two of its expectations
-turned out wrong when run, see "What the emulator runs showed" below.
+turned out wrong when run, see "Emulator results" below.
 
 ![media page with covers in the emulator](img/album-art.jpg)
 
 (Run `art34`, build 5.9.9.34: embedded MP3, M4A, FLAC, a 900x500 cover, a track with no
 picture, a folder `cover.jpg`.)
 
-## What the user gets
+## Function
 
 For a track played from SD or USB, the music-note tile on the media page shows:
 
@@ -168,7 +168,7 @@ from the earlier shims: no constructor, lazy `dlsym(RTLD_NEXT)`, small frames.
 `log` (first 400 lines per process). While a file `debug` exists there, more is logged: tag names in the player; frame rate,
 the nudge and the scissor rectangles after it in hmi.
 
-## What the emulator runs showed
+## Emulator results
 
 Card: `tools/albumart/make_test_sd.sh` (generated tones and covers). Scenario:
 `tools/emu/ui_albumart.sh`. Builds 5.9.9.31 to 34, `EMU_VIP=real`. Screenshots and logs
