@@ -41,7 +41,9 @@ The patch is intended for a vehicle used in North America. In other regions the 
 
 Developed against stock 5532 (VW PQ ROW) and tested on one unit. The patcher verifies the exact bytes it is about to change and stops if the firmware is a different build.
 
-Confirmed on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher menu, viewer and reports. WMA does not play on hardware. The launcher flickers when the stock UI redraws beneath it; the overlay fix for this has run only in the emulator.
+Confirmed on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher with its menu, image viewer, file browser (SD and USB) and reports. The launcher is drawn on the display's overlay plane, which removed the flicker seen in earlier builds when the stock UI redrew beneath it. WMA does not play on hardware.
+
+The unit tests were made with builds up to 5.9.9.40. The builds of release v0.1.0 and later differ in two libraries that are stripped of debug data (identical loaded sections); those files have run in the emulator but not yet on a unit.
 
 Each document in `docs/` states what was confirmed on hardware, what ran only in the emulator, and what remains a hypothesis.
 

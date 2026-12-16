@@ -537,13 +537,15 @@ Harness traps:
   so hmi may flip between two buffers there), the live pixel format, hmi's alpha value,
   real touch behaviour, free memory. The test card and the reports are the tools to
   answer these on the unit.
-- `/dev/fb1`: used since 5.9.9.37, see "Overlay plane" above; not yet tried on the unit.
+- `/dev/fb1`: used since 5.9.9.37, see "Overlay plane" above. Confirmed on the unit
+  ("Third run on the unit").
 - The tap's effect on hmi over a long session is not measured.
 - A phone connecting, or the reverse camera, while a session is open is not handled.
 - Running programs or scripts from the card is not started. An SD autorun must be
   opt-in when it comes (root for anyone with a card).
-- USB drives (pictures, reports, the environment dump's drive detection) are untested:
-  the emulator has no USB drive.
+- USB drives: the emulator has no USB drive. On the unit the environment dump to USB
+  (5.9.9.36) and the file browser on USB ("Third run on the unit") work; pictures in the
+  image viewer's own `homebrew/images` folder on USB are not separately reported.
 - The tuning dial has its own device on the unit (`/dev/tuner_knob`), so its turns do
   not arrive as key codes through the keypad; what that device delivers is not looked at.
 - Other ideas discussed, not started: video player (the firmware ships
@@ -584,7 +586,24 @@ in `test-media/screenshots/hb38/`): top level (SD card, System files), SD root,
 pictures, starting at the second), back to the folder, `note.txt` as text, back up to
 the menu; all other rows of the 5.9.9.30 table still pass; no segfault. USB in the
 browser is untested (no USB drive in the emulator). The overlay plane of 5.9.9.37 is
-included and still untested on the unit.
+included and still untested on the unit. (Superseded: see "Third run on the unit" below.)
+
+## Third run on the unit (build 5.9.9.39 or 5.9.9.40, reported 2026-12-16)
+
+Reported by the owner after flashing one of the two builds (which of the two was not
+recorded; they differ only in the band plan):
+
+- **Overlay plane: confirmed.** "overlay works great". The launcher stays on screen and
+  the flicker and the overdraw by hmi seen on 5.9.9.36 are gone. This confirms on
+  hardware that `/dev/fb1` ("DISP3 FG") is usable as an opaque top plane with
+  `MXCFB_SET_GBL_ALPHA {1,255}`, and that the release sequence gives the screen back to
+  hmi.
+- **File browser: confirmed, on SD and on USB.** USB could not be tested in the emulator.
+
+Not reported in this run: details of the release path (the reissued `MXCFB_SET_LOC_ALPHA`
+on fb0) beyond the screen returning to hmi, and the launcher log. Builds 5.9.9.41 and
+5.9.9.42 (release v0.1.0, stripped `libhb_tap.so` and `libmedia_fixes.so`) have not been
+on the unit yet.
 
 More from the same dump:
 

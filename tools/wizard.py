@@ -430,8 +430,8 @@ def choose(info, have):
     offer("hb", "Homebrew launcher (experimental)",
           ["Hold PHONE + SETUP for two seconds to open a small touch menu with a picture",
            "viewer, a file browser and system reports. It also writes a hardware report",
-           "to a USB stick at each boot. It still flickers on the unit. Skip it unless",
-           "you want to experiment."],
+           "to a USB stick at each boot. Tested on one unit. Skip it unless you want to",
+           "experiment."],
           False, info["hmi_stock"] and info["has_launch"] and not b,
           "missing " + ", ".join(b) if b else "the main UI program in this file is not the stock one")
 
