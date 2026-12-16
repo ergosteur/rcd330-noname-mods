@@ -1,20 +1,20 @@
 # rcd330-noname-mods
 
-Patches and add-ons for the VW RCD330 "Noname" head unit (the Visteon one, i.MX6, 6.5 inch).
+Patches and add-ons for the VW RCD330 "Noname" head unit (Visteon design, i.MX6, 6.5 inch).
 
-This repo has a patcher script and the source for the things it adds. It does not contain any VW firmware. You bring your own stock update file and the patcher writes a new one.
+The repository contains a patcher script and the source of the components it adds. It contains no VW firmware. The patcher reads a stock update file supplied by the user and writes a new update file; the stock file is not modified.
 
-## What it can do
+## Patches
 
-| Option | What you get |
+| Option | Effect |
 |---|---|
 | `--media --ffmpeg-media` | FLAC, ALAC, M4A/AAC, OGG and WAV playback from SD and USB |
 | `--tuner` | North American radio bands (AM 530-1710 kHz in 10 kHz steps, FM 87.7-107.9 MHz) |
-| `--font` | Korean and other CJK text in track tags (needs the Korea font patch package) |
-| `--rds-below` | RDS station name on its own line under the frequency |
-| `--album-art` | Cover art on the media page, from the file or from a folder.jpg / cover.jpg next to it |
-| `--homebrew` | A small launcher opened with a key chord: image viewer, file browser, system info |
-| `--sw-ver` | Changes the software number shown on the unit |
+| `--font` | Korean and other CJK text in track tags (requires the Korea font patch package) |
+| `--rds-below` | RDS station name on a separate line below the frequency |
+| `--album-art` | Cover art on the media page, from the file or from a `folder.jpg` / `cover.jpg` next to it |
+| `--homebrew` | Launcher opened with a key chord: image viewer, file browser, system information |
+| `--sw-ver` | Software number shown on the unit |
 
 ![album art](docs/img/album-art.jpg)
 
@@ -22,66 +22,113 @@ This repo has a patcher script and the source for the things it adds. It does no
 
 ## Status
 
-This was developed against stock 5532 (VW PQ ROW) and tested on one unit. The patcher checks the exact bytes it is about to change and stops if the firmware is a different build.
+Developed against stock 5532 (VW PQ ROW) and tested on one unit. The patcher verifies the exact bytes it is about to change and stops if the firmware is a different build.
 
-Working on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher's menu, viewer and reports. WMA is broken on hardware. The launcher still flickers when the stock UI redraws under it, and the overlay fix for that has only run in the emulator so far.
+Confirmed on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher menu, viewer and reports. WMA does not play on hardware. The launcher flickers when the stock UI redraws beneath it; the overlay fix for this has run only in the emulator.
 
-Each doc says what was confirmed on hardware, what only ran in the emulator, and what is still a guess.
+Each document in `docs/` states what was confirmed on hardware, what ran only in the emulator, and what remains a hypothesis.
 
 ## Warning
 
-Flashing firmware can brick the unit. The band plan patch changes the image of the radio controller, which also handles power and CAN. Keep your stock update file so you can flash it back, and do not flash on a weak battery. This is not affiliated with or endorsed by Volkswagen or Visteon, and you use it at your own risk.
+Flashing firmware can brick the unit. The band plan patch changes the image of the radio controller, which also handles power and CAN. The stock update file must be kept so that it can be flashed back, and flashing on a weak battery is to be avoided. The project is not affiliated with or endorsed by Volkswagen or Visteon. Use is at the user's own risk.
 
-## Quick start
+## Requirements
 
-You need Python 3, `patchelf`, `curl` and `ar` (binutils). Linux, macOS or WSL. The add-ons are built with `zig`, which the wizard or `tools/fetch_zig.sh` can download into the project folder.
+### Build host
 
-The easiest way is the zip from the [releases page](https://github.com/ergosteur/rcd330-noname-mods/releases). It has the add-ons already built, so you only need Python 3 and `patchelf`. Unzip it and run the wizard as below.
+| Item | Requirement |
+|---|---|
+| Operating system | Linux, x86-64 or ARM64. The fetch and build scripts are bash scripts. |
+| Python | 3.8 or later, standard library only |
+| Disk space | About 450 MB for the stock file and the output, plus about 420 MB if zig is fetched |
+| Network | Required only when building from a clone (downloads listed below) |
 
-From a clone, the wizard does the same and builds the add-ons first. It checks your tools, looks at your stock file, asks which patches you want, fetches and builds what they need, and writes the update file:
+Tested: the complete procedure, from the release zip and from a clone, on Kubuntu 26.04 (x86-64); the fetch scripts and the patcher on Fedora 45 (x86-64); the add-on builds on Debian 13 (ARM64). macOS and WSL are expected to work and have pinned zig downloads, but have not been tested. Native Windows is not supported by the wizard or the build scripts. `tools/rcd330_patcher.py` alone uses only the Python standard library and runs on any platform for `--tuner`, `--media`, `--font` and `--rds-below`.
+
+### Tools
+
+| Tool | Release zip | Clone | Used for |
+|---|---|---|---|
+| `python3` | required | required | patcher and wizard |
+| `patchelf` | required | required | `--ffmpeg-media`, `--album-art`, `--homebrew` |
+| `bash`, `curl`, `tar`, `xz`, `sha256sum` | not needed | required | fetch and build scripts |
+| `ar` (binutils) | not needed | required | unpacking the Debian packages |
+| `zig` 0.17.1 | not needed | required | building the add-ons; fetched by `tools/fetch_zig.sh` or the wizard if absent |
+
+Package names: `patchelf` and `binutils` on Debian, Ubuntu and Fedora. The wizard reports missing tools and the install command for the detected package manager.
+
+### Inputs
+
+| Input | Source |
+|---|---|
+| Stock update file, e.g. `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar` (about 220 MB) | supplied by the user |
+| Korea font patch package, for `--font` only | supplied by the user |
+| Three Debian wheezy armel libraries (about 3 MB) | in the release zip, or `tools/fetch_gst_dropins.sh` |
+| `stb_image.h`, `stb_truetype.h` | `tools/homebrew/fetch_stb.sh`; needed only to build the add-ons |
+
+All downloads are pinned by SHA-256. The Debian packages are fetched from archive.debian.org, then snapshot.debian.org, then the `third-party-debian-1` release of this repository, which also holds the matching source packages.
+
+## Building
+
+### From the release zip
+
+The zip on the [releases page](https://github.com/ergosteur/rcd330-noname-mods/releases) contains the scripts and the add-ons already built. After unpacking:
 
 ```sh
 python3 tools/wizard.py std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar
 ```
 
-The same thing by hand, with full steps in [docs/reproducing.md](docs/reproducing.md):
+The wizard checks the tools, verifies the stock file, asks which patches to apply and writes the update file to the current directory.
+
+### From a clone
+
+The same command applies. The wizard additionally fetches and builds whatever the selected patches require.
+
+### Manually
+
+Full steps are in [docs/reproducing.md](docs/reproducing.md).
 
 ```sh
-# media libraries and add-ons (only needed for the options that use them)
-tools/fetch_gst_dropins.sh      # three Debian wheezy libraries, checked by SHA-256
-tools/fetch_zig.sh              # zig 0.17.1, if you do not have zig
+# media libraries and add-ons (needed only for the options that use them)
+tools/fetch_gst_dropins.sh      # three Debian wheezy libraries
+tools/fetch_zig.sh              # zig 0.17.1, if zig is not installed
 tools/build_shim.sh
 tools/homebrew/fetch_stb.sh
 tools/homebrew/build.sh
 tools/albumart/build.sh
 
-# build an update package from your stock file
+# build an update package from the stock file
 python3 tools/rcd330_patcher.py std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar \
     --tuner --media --ffmpeg-media --rds-below --font <Korea_font_patch.tar> \
     --album-art --homebrew --full --no-debug-logs --sw-ver 5533NA --ap-ver 5.9.9.40
 ```
 
-Copy the output file to a USB stick and install it with the unit's normal software update. The version given with `--ap-ver` has to differ from what is on the unit, and the file name has to stay at 100 characters or fewer.
+### Installing
 
-Always patch the stock file in one run. The patcher refuses a file that was already patched.
+The output file is copied to a FAT32 USB stick with its name unchanged and installed with the unit's software update function.
+
+- The version given with `--ap-ver` must differ from the version installed on the unit.
+- The file name must not exceed 100 characters.
+- The stock file must be patched in a single run. The patcher rejects a file that has already been patched.
 
 ## Layout
 
-| Path | What |
+| Path | Content |
 |---|---|
-| `tools/rcd330_patcher.py` | the patcher |
+| `tools/rcd330_patcher.py` | patcher |
+| `tools/wizard.py` | interactive wrapper around the patcher and the fetch and build scripts |
 | `tools/media_fixes_shim.c` | library loaded into the unit's media player for the format fixes |
 | `tools/albumart/` | album art library |
 | `tools/homebrew/` | launcher, key tap, environment dump |
-| `tools/emu/` | scripts for testing in the emulator from rcd330-fw |
-| `docs/` | how each thing works, with addresses and test results |
+| `tools/emu/` | scripts for testing in the rcd330-fw emulator |
+| `docs/` | description of each mechanism, with addresses and test results |
 
 ## Credits
 
-The emulator, and a lot of what is known about this unit, come from [dmaniaa/rcd330-fw](https://github.com/dmaniaa/rcd330-fw). The emulator scripts here expect a checkout of that project.
+The emulator, and much of what is known about this unit, come from [dmaniaa/rcd330-fw](https://github.com/dmaniaa/rcd330-fw). The emulator scripts in `tools/emu/` expect a checkout of that project.
 
 The add-ons use [stb](https://github.com/nothings/stb) (`stb_image.h`, `stb_truetype.h`), musl libc, and glyphs from IBM Plex Mono as a fallback font. Notices are in `tools/licenses/`.
 
 ## Licence
 
-MIT for the code in this repo, see [LICENSE](LICENSE). The docs describe VW and Visteon software for interoperability. That software belongs to its owners and is not included here.
+The code in this repository is under the MIT licence, see [LICENSE](LICENSE). The documents describe VW and Visteon software for interoperability. That software belongs to its owners and is not included.
