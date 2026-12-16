@@ -16,6 +16,7 @@ individual scripts do not do; the exact patcher command is printed at the end.
 """
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -135,6 +136,14 @@ def check_tools(ssh_host):
     if os.name == "nt":
         stop("The fetch and build scripts are bash scripts. On Windows run this "
              "inside WSL (Ubuntu from the Microsoft Store works).")
+    # only tools that a step still to do needs count as missing (a release zip
+    # ships the built files, so there it is just patchelf)
+    pending = set()
+    for opt in OPTION_STEPS:
+        pending |= set(steps_for(opt, ssh_host))
+    wanted_tools = {"bash", "patchelf"}
+    for st in pending:
+        wanted_tools |= STEPS[st][2]
     missing_pkgs = []
     for tool, pkg, why in (
             ("bash", "bash", "needed to run the fetch and build scripts"),
@@ -147,10 +156,14 @@ def check_tools(ssh_host):
         if shutil.which(tool):
             have.add(tool)
             ok(tool)
+        elif tool not in wanted_tools:
+            print("  -    %-9s not installed, and not needed: the files it is for are already here" % tool)
         else:
             bad("%-9s %s" % (tool, why))
             missing_pkgs.append(pkg)
-    if ssh_host:
+    if not (pending & BUILD_STEPS):
+        ok("zig       not needed: the add-ons are already built")
+    elif ssh_host:
         have.add("zig")
         ok("zig       on %s over SSH (not checked here)" % ssh_host)
     else:
@@ -249,11 +262,34 @@ def inspect_firmware(path):
 # --------------------------------------------------------------------------
 # Inputs the patches need (fetched or built)
 # --------------------------------------------------------------------------
+PREBUILT = ROOT / "extracted/prebuilt.json"
+
+
+def sha256_file(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def prebuilt_ok(src_list, out_list):
+    """A release zip ships built files with extracted/prebuilt.json, which records
+    the hash of every built file and of the sources it came from. File dates do not
+    survive every unzip tool, so for those files the hashes decide."""
+    try:
+        rec = json.loads(PREBUILT.read_text())["files"]
+        for f in list(out_list) + [x for x in src_list if Path(x).is_file()]:
+            if rec.get(Path(f).relative_to(ROOT).as_posix()) != sha256_file(f):
+                return False
+        return all(Path(o).relative_to(ROOT).as_posix() in rec for o in out_list)
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def newer(src_list, out_list):
     """True if any output is missing or older than any source that exists."""
     outs = [Path(o) for o in out_list]
     if not all(o.is_file() for o in outs):
         return True
+    if prebuilt_ok(src_list, out_list):
+        return False
     newest_src = max((Path(s).stat().st_mtime for s in src_list if Path(s).is_file()), default=0)
     return newest_src > min(o.stat().st_mtime for o in outs)
 
@@ -283,17 +319,37 @@ STEPS = {
                          [P.HB_TAP_SO, P.HB_LAUNCHER])),
 }
 BUILD_STEPS = {"shim", "art", "hb"}
-OPTION_STEPS = {"media": ["debian", "shim"], "art": ["stb", "art"], "hb": ["stb", "hb"]}
+OPTION_STEPS = {"media": ["debian", "shim"], "art": ["art"], "hb": ["hb"]}
+# what a build step needs first; only looked at when the build itself is needed, so
+# a release zip that ships the built files asks for no compiler and no headers
+BUILD_DEPS = {"shim": ["zig"], "art": ["zig", "stb"], "hb": ["zig", "stb"]}
+
+
+def steps_for(option, ssh_host=None):
+    """Ordered steps still to do for this option, given what is already here."""
+    out = []
+    for s in OPTION_STEPS[option]:
+        if not STEPS[s][3]():
+            continue
+        for dep in BUILD_DEPS.get(s, []):
+            if dep == "zig" and ssh_host:
+                continue
+            if dep not in out and STEPS[dep][3]():
+                out.append(dep)
+        out.append(s)
+    return out
 
 
 def blockers(option, have):
     """Tools missing for this option, given what is already fetched/built."""
     need = {"patchelf"}
-    for s in OPTION_STEPS[option]:
-        if STEPS[s][3]():
-            need |= STEPS[s][2]
-    if "zig" in need and "zig" not in have and "zig-fetch" in have:
-        need.discard("zig")          # prepare() fetches it first
+    todo = steps_for(option, "zig" in have and find_zig() is None)
+    for s in todo:
+        need |= STEPS[s][2]
+    if "zig" in todo:
+        need.discard("zig")          # fetched first, so the builds do not need it yet
+        if "zig-fetch" not in have:
+            need.add("zig")
     return sorted(need - have)
 
 
@@ -421,11 +477,8 @@ def prepare(sel, ssh_host):
     wanted = []
     for opt in ("media", "art", "hb"):
         if sel[opt]:
-            for s in OPTION_STEPS[opt]:
-                if s not in wanted and STEPS[s][3]():
-                    if s in BUILD_STEPS and not ssh_host and "zig" not in wanted \
-                            and STEPS["zig"][3]():
-                        wanted.append("zig")
+            for s in steps_for(opt, ssh_host):
+                if s not in wanted:
                     wanted.append(s)
     head("5. Getting the pieces the patches need")
     if not wanted:

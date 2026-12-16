@@ -36,7 +36,9 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 
 You need Python 3, `patchelf`, `curl` and `ar` (binutils). Linux, macOS or WSL. The add-ons are built with `zig`, which the wizard or `tools/fetch_zig.sh` can download into the project folder.
 
-The easy way is the wizard. It checks your tools, looks at your stock file, asks which patches you want, fetches and builds what they need, and writes the update file:
+The easiest way is the zip from the [releases page](https://github.com/ergosteur/rcd330-noname-mods/releases). It has the add-ons already built, so you only need Python 3 and `patchelf`. Unzip it and run the wizard as below.
+
+From a clone, the wizard does the same and builds the add-ons first. It checks your tools, looks at your stock file, asks which patches you want, fetches and builds what they need, and writes the update file:
 
 ```sh
 python3 tools/wizard.py std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar

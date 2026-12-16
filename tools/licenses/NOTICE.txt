@@ -27,6 +27,8 @@ Third-party components added to this firmware by rcd330_patcher.py
 
 Source code for the Debian binaries: the matching Debian source packages
 (gst-plugins-good0.10 0.10.31-3+nmu1, gst-plugins-base0.10 0.10.30-1,
-libogg 1.3.0-4) are available from http://archive.debian.org/debian/ and
+libogg 1.3.0-4) are mirrored with the binary packages in the release
+"third-party-debian-1" of https://github.com/ergosteur/rcd330-noname-mods and
+are also available from http://archive.debian.org/debian/ and
 http://snapshot.debian.org/. Thanks to the GStreamer and Xiph.Org projects
 and to Debian for the builds.

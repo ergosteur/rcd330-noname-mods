@@ -63,6 +63,36 @@ headers, built everything locally and wrote the package. Two things came out of 
   stripped files have not been on the unit yet; builds up to 5.9.9.40 carry the
   unstripped ones (about 770 KB each).
 
+### Release zip and the package mirror (2026-12-16)
+
+Two things are published as releases of the public repo `ergosteur/rcd330-noname-mods`:
+
+- **`third-party-debian-1`** (marked pre-release, outside the version numbers): the
+  three Debian wheezy armel `.deb` files the media patch takes its libraries from, and
+  their source packages (`.dsc`, `.orig.tar.*`, Debian diff), nine source files in all,
+  checked against the SHA-256 lists in their own signed `.dsc` files. Two of the
+  libraries are LGPL 2 or later (`gst-plugins-good0.10`, `gst-plugins-base0.10`) and one
+  is BSD 3-clause (`libogg`); mirroring the source next to the binaries is what the LGPL
+  asks of whoever redistributes them. `tools/fetch_gst_dropins.sh` tries
+  `archive.debian.org`, then `snapshot.debian.org/file/<sha1>`, then this mirror, and
+  checks the `.deb` and the extracted library against pinned SHA-256 values whichever
+  one answered (`FETCH_ONLY=archive|snapshot|mirror` limits it to one, for testing).
+- **`vX.Y.Z`** normal releases with `rcd330-noname-mods-vX.Y.Z.zip`, made by
+  `python3 tools/make_release_zip.py vX.Y.Z <out dir>` in a tree where everything is
+  fetched and built. It holds `README.md`, `LICENSE`, `QUICKSTART.txt`, `tools/`
+  without `tools/emu`, and `extracted/` with the three Debian libraries, the four built
+  files and `prebuilt.json`. That file records the SHA-256 of each built file and of the
+  sources it was built from; `tools/wizard.py` treats a built file as current when those
+  hashes match, because file dates do not survive every unzip tool. With the zip a build
+  needs only Python 3 and `patchelf`. The zip is repeatable (sorted entries, one fixed
+  date): two runs gave the same SHA-256.
+
+Checked on the clean Kubuntu VM: zip unpacked with Python's `zipfile` (which does not
+restore dates), only `patchelf` installed (no `ar`, no `zig`), every patch chosen. The
+wizard did no download and no build, and the package differed from 5.9.9.39 only in the
+version stamp, the two stripped libraries and `opt/licenses/NOTICE.txt` (which now names
+the mirror).
+
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh
