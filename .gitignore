@@ -1,0 +1,23 @@
+# Raw firmware images and extracted rootfs content are kept out of git (large binaries).
+# Source tars live at <firmware dir>/
+/firmware/
+/extracted/
+*.tar
+*.img
+*.bin
+/builds/
+
+# Real (copyrighted) audio test files staged from ~/Music for SD/USB test images.
+/test-media/
+
+# macOS Finder junk (shows up over the network share)
+.DS_Store
+._*
+
+# Homebrew launcher: third-party single-file libraries fetched by tools/homebrew/fetch_stb.sh
+/tools/homebrew/stb_image.h
+/tools/homebrew/stb_truetype.h
+
+# Python bytecode caches
+__pycache__/
+*.pyc

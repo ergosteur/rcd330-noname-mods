@@ -1,0 +1,19 @@
+Homebrew launcher added to this firmware by rcd330_patcher.py (--homebrew).
+Not part of the original vendor software.
+
+/opt/hb_launcher, /opt/lib/libhb_tap.so, /opt/hb_envdump.sh
+    Built from tools/homebrew/ in the RCD330-Noname-Firwmare project.
+
+/opt/hb_launcher is statically linked and contains:
+
+    musl libc
+        Licence: MIT (musl-COPYRIGHT.txt)
+
+    stb_image.h v2.34 and stb_truetype.h v1.28, by Sean Barrett and contributors
+        https://github.com/nothings/stb
+        Used under the public domain (Unlicense) option of their dual licence.
+
+    Glyph bitmaps rendered from the font IBM Plex Mono Regular (the fallback font,
+    used only when the unit's own font file cannot be read)
+        Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+        Licence: SIL Open Font License 1.1 (IBM-Plex-OFL-1.1.txt)

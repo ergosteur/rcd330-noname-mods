@@ -1,0 +1,24 @@
+set architecture arm
+set pagination off
+set confirm off
+target remote :1234
+hbreak *0x1a3a4
+commands
+silent
+if *(unsigned int*)$pc == 0xe92d41f0
+printf "ANALYZE lr=%x len=%d\n", $lr, $r1
+x/12xb $r0
+end
+continue
+end
+hbreak *0x25348
+commands
+silent
+if *(unsigned int*)$pc == 0xe92d40f8
+printf "MPSEND lr=%x len=%d\n", $lr, $r1
+x/24xb $r0
+x/24xw $sp
+end
+continue
+end
+continue

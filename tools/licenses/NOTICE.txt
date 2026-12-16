@@ -1,0 +1,32 @@
+Third-party components added to this firmware by rcd330_patcher.py
+(--ffmpeg-media). They are not part of the original vendor software.
+
+/opt/gstplugins/libgstisomp4.so   (GStreamer element "qtdemux")
+    GStreamer Good Plug-ins 0.10.31
+    Unmodified binary from the Debian wheezy armel package
+    gstreamer0.10-plugins-good_0.10.31-3+nmu1_armel.deb
+    Licence: GNU Library General Public License, version 2 or later
+             (LGPL-2.0-or-later.txt)
+
+/opt/gstplugins/libgstogg.so      (GStreamer element "oggdemux")
+    GStreamer Base Plug-ins 0.10.30
+    Unmodified binary from the Debian wheezy armel package
+    gstreamer0.10-plugins-base_0.10.30-1_armel.deb
+    Licence: GNU Library General Public License, version 2 or later
+             (LGPL-2.0-or-later.txt)
+
+/opt/lib/libogg.so.0
+    Xiph.Org libogg 1.3.0
+    Unmodified binary from the Debian wheezy armel package
+    libogg0_1.3.0-4_armel.deb
+    Licence: BSD 3-clause (libogg-BSD-3-Clause.txt)
+
+/opt/lib/libmedia_fixes.so
+    Built from tools/media_fixes_shim.c in the RCD330-Noname-Firwmare
+    project. Not derived from any of the components above.
+
+Source code for the Debian binaries: the matching Debian source packages
+(gst-plugins-good0.10 0.10.31-3+nmu1, gst-plugins-base0.10 0.10.30-1,
+libogg 1.3.0-4) are available from http://archive.debian.org/debian/ and
+http://snapshot.debian.org/. Thanks to the GStreamer and Xiph.Org projects
+and to Debian for the builds.

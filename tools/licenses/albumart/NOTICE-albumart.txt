@@ -1,0 +1,8 @@
+Album art on the media page, added to this firmware by rcd330_patcher.py
+(--album-art). Not part of the original vendor software.
+
+/opt/lib/libalbumart.so
+    Built from tools/albumart/albumart.c in the RCD330-Noname-Firwmare project.
+    Contains stb_image.h v2.34 by Sean Barrett and contributors
+    (https://github.com/nothings/stb), used under the public domain (Unlicense)
+    option of its dual licence.

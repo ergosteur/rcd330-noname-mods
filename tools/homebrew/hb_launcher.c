@@ -1,0 +1,1438 @@
+/* hb_launcher: homebrew launcher prototype (key chord -> touch menu on the framebuffer).
+ *
+ *   hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none]
+ *               [--ctl-hide MS] [--once] [--no-memcheck] [--dump DIR] [--probe]
+ *
+ * A separate process (static, not registered with pwr_agent, so it is not health
+ * monitored). It listens on the unix datagram socket /tmp/hb_keys.sock for the key
+ * records hb_tap forwards from opt/hmi. When both chord keys (default 3 and 5: PHONE
+ * and SETUP on a PQ unit; the codes differ per platform, see docs/homebrew-launcher.md)
+ * have been down together for --hold ms (default 2000), it opens a session:
+ *
+ *   - saves the visible screen and draws its own pages straight to /dev/fb0
+ *   - takes the touchscreen exclusively (EVIOCGRAB on /dev/event1), so opt/hmi gets no
+ *     touches while the session is open; the kernel drops the grab if this process dies
+ *   - menu: Files (browse the drives and the system, open pictures and text files),
+ *     Image viewer (homebrew/images/ on a USB drive and/or the SD card; previous/next, rotate, zoom and
+ *     drag to pan, controls hide after --ctl-hide ms), System info (reports shown on
+ *     screen and saved to homebrew/reports/ on the card), Environment dump to USB
+ *     (runs /opt/hb_envdump.sh --now), Test card
+ *   - ends on the back button of the menu, on the chord again, when a function key
+ *     (--close-keys, default 1,2,3,4,5,10) pressed during the session is released, or
+ *     after --idle seconds without a touch (default 60; not while a picture is shown),
+ *     then puts the saved screen back and releases the touchscreen. The tuning dial
+ *     (press = code 6) and the volume knob never close it.
+ *
+ * Screen, touch, text and the stock-look widgets are in hb_ui.h (shared with other
+ * homebrew programs). The pages copy the stock UI's look and use the unit's own font,
+ * loaded at run time from /opt/gresfiles/.
+ *
+ * --once draws the test card for 6 s and exits (no keys or touch needed).
+ * --dump DIR renders the pages to PPM files without a framebuffer (layout preview).
+ * --probe prints what the framebuffers and input devices report (read only; used by
+ *   hb_envdump.sh).
+ * Image formats: BMP (24/32 bit, uncompressed) built in; JPEG and PNG when built with
+ * -DHB_HAVE_STB and stb_image.h (tools/homebrew/fetch_stb.sh).
+ *
+ * Log: stderr and /dev/shm/hb.log (/tmp/hb.log where there is no /dev/shm).
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+#include <math.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifdef HB_HAVE_STB
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_NO_GIF
+#define STBI_NO_PSD
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#define STBI_NO_TGA
+#include "stb_image.h"
+#endif
+
+#define HB_SOCK "/tmp/hb_keys.sock"
+#define SD_ROOT "/tmp/race/mount/base/0_0"   /* where the unit mounts the SD card */
+#define MAX_PIXELS (40u * 1000 * 1000)   /* hard cap on decoded image size */
+#define MAX_IMAGES 256
+#define ZPIX_MAX 3456000u                 /* viewer's kept copy: 2400x1440 pixels */
+
+#include "hb_ui.h"
+#include "hb_probe.h"
+
+/* ================= images ================= */
+
+struct image { int w, h; uint8_t *rgb; };   /* 3 bytes per pixel, top-down */
+
+/* Is there room to decode a w x h picture? bpp10 is the decoder's peak memory in tenths
+ * of a byte per pixel: 30 for BMP (the RGB result only), 45 for JPEG (stb_image keeps
+ * the Y/Cb/Cr planes next to the RGB result), 80 for PNG (inflated data plus result).
+ * Allowed when that fits in half of MemFree. Cached is not counted (in the emulator the
+ * root filesystem lives in RAM and shows up there without being reclaimable), and not
+ * all of MemFree is usable: with 148 MB free the kernel's OOM killer fired when a 24 MP
+ * JPEG decode reached 116 MB (run photos4). --no-memcheck skips this check; the decode
+ * runs in a child process either way (see viewer_load). */
+static int g_no_memcheck;
+static int image_fits(int w, int h, int bpp10, char *err, size_t errsz) {
+    unsigned long long px_ = (unsigned long long)w * h, avail = 0;
+    unsigned long long need = px_ * bpp10 / 10 + (px_ < ZPIX_MAX ? px_ : ZPIX_MAX) * 3;   /* decoder + kept copy */
+    char ln[96];
+    FILE *fp;
+    if (w <= 0 || h <= 0 || (unsigned long long)w * h > MAX_PIXELS) {
+        snprintf(err, errsz, "too large (%dx%d)", w, h); return 0;
+    }
+    fp = fopen("/proc/meminfo", "r");
+    if (!fp) return 1;
+    while (fgets(ln, sizeof(ln), fp)) {
+        unsigned long kb;
+        if (sscanf(ln, "MemFree: %lu", &kb) == 1) avail = (unsigned long long)kb * 1024;
+    }
+    fclose(fp);
+    if (!g_no_memcheck && need > avail / 2) {
+        snprintf(err, errsz, "too large for free memory: %dx%d needs %llu MB, %llu MB free",
+                 w, h, need >> 20, avail >> 20);
+        return 0;
+    }
+    return 1;
+}
+
+static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static int load_bmp(const char *path, struct image *im, char *err, size_t errsz) {
+    uint8_t hdr[54], *row;
+    FILE *fp = fopen(path, "rb");
+    int w, h, bpp, comp, topdown = 0, y, x;
+    size_t stride;
+    uint32_t off;
+    if (!fp) { snprintf(err, errsz, "%s", strerror(errno)); return -1; }
+    if (fread(hdr, 1, 54, fp) != 54 || hdr[0] != 'B' || hdr[1] != 'M') {
+        snprintf(err, errsz, "not a BMP file"); fclose(fp); return -1;
+    }
+    off = rd32(hdr + 10); w = (int32_t)rd32(hdr + 18); h = (int32_t)rd32(hdr + 22);
+    bpp = hdr[28] | hdr[29] << 8; comp = rd32(hdr + 30);
+    if (h < 0) { h = -h; topdown = 1; }
+    if ((bpp != 24 && bpp != 32) || (comp != 0 && comp != 3) || w <= 0 || h <= 0) {
+        snprintf(err, errsz, "unsupported BMP (%d bit, compression %d)", bpp, comp);
+        fclose(fp); return -1;
+    }
+    if (!image_fits(w, h, 30, err, errsz)) { fclose(fp); return -1; }
+    stride = ((size_t)w * bpp + 31) / 32 * 4;
+    im->rgb = malloc((size_t)w * h * 3);
+    row = malloc(stride);
+    if (!im->rgb || !row) { snprintf(err, errsz, "out of memory"); free(im->rgb); free(row); fclose(fp); return -1; }
+    fseek(fp, off, SEEK_SET);
+    for (y = 0; y < h; y++) {
+        uint8_t *d = im->rgb + (size_t)(topdown ? y : h - 1 - y) * w * 3;
+        if (fread(row, 1, stride, fp) != stride) {
+            snprintf(err, errsz, "truncated file"); free(im->rgb); free(row); fclose(fp); return -1;
+        }
+        for (x = 0; x < w; x++) {
+            const uint8_t *s = row + (size_t)x * (bpp / 8);
+            d[x * 3] = s[2]; d[x * 3 + 1] = s[1]; d[x * 3 + 2] = s[0];
+        }
+    }
+    free(row); fclose(fp);
+    im->w = w; im->h = h;
+    return 0;
+}
+
+static int has_ext(const char *name, const char *ext) {
+    size_t n = strlen(name), e = strlen(ext);
+    return n > e && !strcasecmp(name + n - e, ext);
+}
+
+static int image_supported(const char *name) {
+    if (has_ext(name, ".bmp")) return 1;
+#ifdef HB_HAVE_STB
+    if (has_ext(name, ".jpg") || has_ext(name, ".jpeg") || has_ext(name, ".png")) return 1;
+#endif
+    return 0;
+}
+
+static int load_image(const char *path, struct image *im, char *err, size_t errsz) {
+#ifdef HB_HAVE_STB
+    if (!has_ext(path, ".bmp")) {
+        int w, h, n;
+        if (!stbi_info(path, &w, &h, &n)) { snprintf(err, errsz, "%s", stbi_failure_reason()); return -1; }
+        if (!image_fits(w, h, has_ext(path, ".png") ? 80 : 45, err, errsz)) return -1;
+        im->rgb = stbi_load(path, &w, &h, &n, 3);
+        if (!im->rgb) { snprintf(err, errsz, "%s", stbi_failure_reason()); return -1; }
+        im->w = w; im->h = h;
+        return 0;
+    }
+#endif
+    if (has_ext(path, ".bmp")) return load_bmp(path, im, err, errsz);
+    snprintf(err, errsz, "format not built in");
+    return -1;
+}
+
+/* Scale im to dw x dh into dst (3 bytes per pixel), averaging source blocks. */
+static void scale_image(uint8_t *dst, int dw, int dh, const struct image *im) {
+    int dx, dy;
+    for (dy = 0; dy < dh; dy++) {
+        int y0 = (int)((long long)dy * im->h / dh), y1 = (int)((long long)(dy + 1) * im->h / dh);
+        uint8_t *d = dst + (size_t)dy * dw * 3;
+        if (y1 <= y0) y1 = y0 + 1;
+        for (dx = 0; dx < dw; dx++, d += 3) {
+            int x0 = (int)((long long)dx * im->w / dw), x1 = (int)((long long)(dx + 1) * im->w / dw);
+            unsigned r = 0, g = 0, b = 0, cnt;
+            int x, y;
+            if (x1 <= x0) x1 = x0 + 1;
+            for (y = y0; y < y1; y++) {
+                const uint8_t *s = im->rgb + ((size_t)y * im->w + x0) * 3;
+                for (x = x0; x < x1; x++, s += 3) { r += s[0]; g += s[1]; b += s[2]; }
+            }
+            cnt = (unsigned)(x1 - x0) * (y1 - y0);
+            d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt;
+        }
+    }
+}
+
+/* Quarter turns clockwise needed to show a JPEG upright, from the Exif orientation tag
+ * (0x0112) in the first 64 KiB: 6 -> 1, 3 -> 2, 8 -> 3, anything else (including the
+ * mirrored values 2, 4, 5, 7) -> 0. */
+static int exif_rotation(const char *path) {
+    static uint8_t b[65536];
+    FILE *fp = fopen(path, "rb");
+    size_t n, i = 2;
+    if (!fp) return 0;
+    n = fread(b, 1, sizeof(b), fp);
+    fclose(fp);
+    if (n < 4 || b[0] != 0xff || b[1] != 0xd8) return 0;
+    while (i + 4 <= n && b[i] == 0xff) {
+        unsigned m = b[i + 1], len = b[i + 2] << 8 | b[i + 3];
+        if (m == 0xda || m == 0xd9 || len < 2) break;
+        if (m == 0xe1 && i + 18 <= n && !memcmp(b + i + 4, "Exif\0\0", 6)) {
+            const uint8_t *t = b + i + 10;
+            size_t tl = n - (i + 10), k;
+            int le = t[0] == 'I';
+            unsigned off, cnt;
+#define X16(q) (le ? (unsigned)((q)[0] | (q)[1] << 8) : (unsigned)((q)[0] << 8 | (q)[1]))
+#define X32(q) (le ? X16(q) | X16((q) + 2) << 16 : X16(q) << 16 | X16((q) + 2))
+            if (len - 8 < tl) tl = len - 8;
+            if (tl < 8) return 0;
+            off = X32(t + 4);
+            if (off > tl || off + 2 > tl) return 0;
+            cnt = X16(t + off);
+            for (k = 0; k < cnt && off + 2 + (k + 1) * 12 <= tl; k++) {
+                const uint8_t *e = t + off + 2 + k * 12;
+                if (X16(e) == 0x0112) {
+                    unsigned v = X16(e + 8);
+                    return v == 6 ? 1 : v == 3 ? 2 : v == 8 ? 3 : 0;
+                }
+            }
+#undef X16
+#undef X32
+            return 0;
+        }
+        i += 2 + len;
+    }
+    return 0;
+}
+
+/* ================= drives =================
+ * The homebrew/ folder may be on a USB drive, on the SD card, or on both. Drives are
+ * the mounted file systems whose device is /dev/sd* (USB, listed first) or /dev/mmcblk*
+ * (SD), read from /proc/mounts; SD_ROOT is added if it is a directory that list missed. */
+struct drive { char mnt[96]; char label[8]; };
+#define MAX_DRIVES 8
+static struct drive g_drv[MAX_DRIVES];
+static int g_ndrv;
+
+static void drives_scan(void) {
+    FILE *fp = fopen("/proc/mounts", "r");
+    char ln[400], dev[128], mnt[160];
+    struct stat st;
+    int pass, i, nusb = 0, nsd = 0;
+    g_ndrv = 0;
+    for (pass = 0; pass < 2 && fp; pass++) {          /* pass 0: USB, pass 1: SD */
+        rewind(fp);
+        while (fgets(ln, sizeof(ln), fp) && g_ndrv < MAX_DRIVES) {
+            int usb;
+            if (sscanf(ln, "%127s %159s", dev, mnt) != 2) continue;
+            usb = !strncmp(dev, "/dev/sd", 7);
+            if (!usb && strncmp(dev, "/dev/mmcblk", 11)) continue;
+            if (usb != (pass == 0) || strlen(mnt) >= sizeof(g_drv[0].mnt)) continue;
+            for (i = 0; i < g_ndrv && strcmp(g_drv[i].mnt, mnt); i++) ;
+            if (i < g_ndrv) continue;
+            strcpy(g_drv[g_ndrv].mnt, mnt);
+            if (usb) { nusb++; if (nusb > 1) snprintf(g_drv[g_ndrv].label, sizeof(g_drv[0].label), "USB%d", nusb); else strcpy(g_drv[g_ndrv].label, "USB"); }
+            else { nsd++; if (nsd > 1) snprintf(g_drv[g_ndrv].label, sizeof(g_drv[0].label), "SD%d", nsd); else strcpy(g_drv[g_ndrv].label, "SD"); }
+            g_ndrv++;
+        }
+    }
+    if (fp) fclose(fp);
+    for (i = 0; i < g_ndrv && strcmp(g_drv[i].mnt, SD_ROOT); i++) ;
+    if (i == g_ndrv && g_ndrv < MAX_DRIVES && !stat(SD_ROOT, &st) && S_ISDIR(st.st_mode)) {
+        strcpy(g_drv[g_ndrv].mnt, SD_ROOT);
+        strcpy(g_drv[g_ndrv].label, "SD");
+        g_ndrv++;
+    }
+}
+
+/* ================= pages ================= */
+
+enum { PAGE_MENU, PAGE_VIEWER, PAGE_CARD, PAGE_REPORTS, PAGE_TEXT, PAGE_EXIT, PAGE_FILES };
+
+static const char *const main_items[] = { "Image viewer", "Files", "System info", "Environment dump to USB", "Test card" };
+static struct list main_list = { "Homebrew", 5, 0, main_items };
+
+static char g_imgs[MAX_IMAGES][128];
+static unsigned char g_img_drv[MAX_IMAGES];   /* index into g_drv */
+/* The viewer's list is either every homebrew/images/ folder (g_img_dir empty: each
+ * picture knows its drive), or the pictures of one folder opened from the file browser. */
+static char g_img_dir[400], g_img_dirlabel[8];
+static int g_v_back = PAGE_MENU;              /* page the viewer's back button returns to */
+
+static void img_path(int i, char *out, size_t sz) {
+    if (g_img_dir[0]) snprintf(out, sz, "%s/%s", strcmp(g_img_dir, "/") ? g_img_dir : "", g_imgs[i]);
+    else snprintf(out, sz, "%s/homebrew/images/%s", g_drv[g_img_drv[i]].mnt, g_imgs[i]);
+}
+static const char *img_label(int i) { return g_img_dir[0] ? g_img_dirlabel : g_drv[g_img_drv[i]].label; }
+static int g_nimgs, g_img_idx;
+static char g_why[48] = "--once";
+
+static void ini_value(const char *key, char *out, size_t outsz) {
+    static const char *files[] = { "/pss1/stdplus.ini", "/opt/stdplus.ini" };
+    char ln[128];
+    size_t kl = strlen(key), i;
+    snprintf(out, outsz, "?");
+    for (i = 0; i < 2; i++) {
+        FILE *fp = fopen(files[i], "r");
+        if (!fp) continue;
+        while (fgets(ln, sizeof(ln), fp)) {
+            char *v;
+            if (strncmp(ln, key, kl)) continue;
+            v = ln + kl;
+            while (*v == ' ') v++;
+            if (*v != '=') continue;
+            v++;
+            while (*v == ' ') v++;
+            v[strcspn(v, "\r\n")] = 0;
+            snprintf(out, outsz, "%s", v);
+            fclose(fp);
+            return;
+        }
+        fclose(fp);
+    }
+}
+
+/* Test card: checks what was not verified about the framebuffer. Colour bars (pixel
+ * format), a one-pixel border and corner marks (visible size), gradients (depth). */
+static void draw_card(void) {
+    static const uint8_t bars[8][3] = {
+        {255,255,255},{255,255,0},{0,255,255},{0,255,0},{255,0,255},{255,0,0},{0,0,255},{0,0,0} };
+    rgb yellow = RGB(255, 220, 0);
+    int i, x, y, ty, k;
+    char ap[40], sw[24];
+    DIR *d;
+
+    rect(0, 0, W, H, RGB(16, 16, 40));
+    for (i = 0; i < 8; i++)   /* white yellow cyan green magenta red blue black */
+        rect(20 + i * (W - 40) / 8, 20, (W - 40) / 8, 70, RGB(bars[i][0], bars[i][1], bars[i][2]));
+    for (x = 20; x < W - 20; x++) {   /* gradients: banding shows the depth */
+        int v = (x - 20) * 255 / (W - 41);
+        for (y = 0; y < 12; y++) {
+            px(x, 96 + y, RGB(v, 0, 0));
+            px(x, 108 + y, RGB(0, v, 0));
+            px(x, 120 + y, RGB(0, 0, v));
+            px(x, 132 + y, RGB(v, v, v));
+        }
+    }
+    /* one-pixel border on the outermost pixels, corner marks just inside */
+    box(0, 0, W, H, C_WHITE);
+    rect(4, 4, 10, 2, yellow); rect(4, 4, 2, 10, yellow);
+    rect(W - 14, 4, 10, 2, yellow); rect(W - 6, 4, 2, 10, yellow);
+    rect(4, H - 6, 10, 2, yellow); rect(4, H - 14, 2, 10, yellow);
+    rect(W - 14, H - 6, 10, 2, yellow); rect(W - 6, H - 14, 2, 10, yellow);
+
+    ty = 160;
+    text(24, ty, F_SMALL, yellow, "RCD330 homebrew test card"); ty += 28;
+    text(24, ty, F_SMALL, C_WHITE, "bars: white yellow cyan green magenta red blue black"); ty += 26;
+    textf(24, ty, F_SMALL, C_WHITE, "fb: %ux%u (virtual %ux%u) %u bpp, line %u, yoffset %u",
+          V.xres, V.yres, V.xres_virtual, V.yres_virtual, V.bits_per_pixel,
+          F.line_length, V.yoffset); ty += 26;
+    textf(24, ty, F_SMALL, C_WHITE, "rgb: r %u@%u  g %u@%u  b %u@%u  a %u@%u",
+          V.red.length, V.red.offset, V.green.length, V.green.offset,
+          V.blue.length, V.blue.offset, V.transp.length, V.transp.offset); ty += 26;
+    ini_value("AP_VER", ap, sizeof(ap));
+    ini_value("CUSTM_PQ", sw, sizeof(sw));
+    textf(24, ty, F_SMALL, C_WHITE, "firmware: AP_VER %s  SW %s", ap, sw); ty += 26;
+    textf(24, ty, F_SMALL, C_WHITE, "trigger: %s", g_why); ty += 26;
+
+    drives_scan();
+    if (!g_ndrv) { text(24, ty, F_SMALL, C_GREY, "no SD card or USB drive mounted"); ty += 26; }
+    for (k = 0; k < g_ndrv && ty < H - 60; k++) {
+        char dir[160], names[96] = "";
+        snprintf(dir, sizeof(dir), "%s/homebrew", g_drv[k].mnt);
+        d = opendir(dir);
+        if (!d) {
+            textf(24, ty, F_SMALL, C_WHITE, "%s: mounted, no homebrew/ folder", g_drv[k].label); ty += 26;
+        } else {
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                if (e->d_name[0] == '.') continue;
+                if (strlen(names) + strlen(e->d_name) + 3 >= sizeof(names)) break;
+                if (names[0]) strcat(names, ", ");
+                strcat(names, e->d_name);
+            }
+            closedir(d);
+            textf(24, ty, F_SMALL, C_WHITE, "%s: homebrew/ contains %s", g_drv[k].label, names[0] ? names : "nothing"); ty += 26;
+        }
+    }
+    if (g_tfd >= 0) text(24, H - 34, F_SMALL, C_GREY, "touch anywhere to go back");
+}
+
+static signed char g_v_userrot[MAX_IMAGES];   /* rotation chosen by hand, -1: none */
+
+static int cmp_name(const void *a, const void *b) { return strcasecmp(a, b); }
+
+/* Pictures in homebrew/images/ on every drive: USB first, then SD, by name on each. */
+static void scan_images(void) {
+    int k;
+    g_nimgs = 0;
+    g_img_dir[0] = 0;
+    memset(g_v_userrot, -1, sizeof(g_v_userrot));
+    drives_scan();
+    for (k = 0; k < g_ndrv; k++) {
+        char dir[160];
+        struct dirent *e;
+        int first = g_nimgs;
+        DIR *d;
+        snprintf(dir, sizeof(dir), "%s/homebrew/images", g_drv[k].mnt);
+        d = opendir(dir);
+        if (!d) continue;
+        while ((e = readdir(d)) && g_nimgs < MAX_IMAGES) {
+            if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof(g_imgs[0])) continue;
+            if (!image_supported(e->d_name)) continue;
+            g_img_drv[g_nimgs] = k;
+            strcpy(g_imgs[g_nimgs++], e->d_name);
+        }
+        closedir(d);
+        qsort(g_imgs[first], g_nimgs - first, sizeof(g_imgs[0]), cmp_name);
+        logf_("viewer: %d image(s) in %s (%s)", g_nimgs - first, dir, g_drv[k].label);
+    }
+    if (!g_nimgs) logf_("viewer: no images on %d drive(s)", g_ndrv);
+}
+
+/* ---- image viewer ----
+ *
+ * A picture is decoded in a child process, which leaves a copy of at most ZPIX_MAX
+ * pixels (2400x1440, 10.4 MB) in memory shared with the launcher and exits. Rotating,
+ * zooming and panning draw from that copy, so the file is decoded once.
+ *
+ * Why a child: a large photo can need more memory than the unit has free; the kernel
+ * then kills the process using the most, which must be this throwaway child and not the
+ * launcher (or hmi). The child marks itself as the preferred victim (oom_score_adj 1000).
+ *
+ * Controls (stock-style boxes, drawn over the picture): back top right, previous / next
+ * at the side edges, rotate / zoom out / zoom in bottom centre. They show when a picture
+ * comes up and after a tap, and hide after g_ctl_hide_ms without a touch. With the
+ * controls hidden a tap only shows them. Zoomed in, a drag pans; at fit size a sideways
+ * drag goes to the previous / next picture. */
+
+struct vshm { int ok, w, h, sw, sh, rot; char err[96]; };
+static uint8_t *g_zshm;              /* kept copy, sw x sh, 3 bytes per pixel */
+static struct vshm *g_zr;
+static size_t g_zlen;
+static uint8_t *g_v_view;            /* the rendered view, without controls */
+static int g_v_loaded = -1, g_v_ok, g_v_rot, g_v_zi, g_v_ctl, g_v_viewdirty, g_v_fast;
+static long g_v_ctl_since;
+static int g_ctl_hide_ms = 3000;
+static float g_v_cx, g_v_cy;         /* view centre, in rotated picture pixels */
+static const float zoom_levels[] = { 1, 1.5f, 2, 3, 4, 6 };
+#define ZOOM_N ((int)(sizeof(zoom_levels) / sizeof(zoom_levels[0])))
+
+static void viewer_free(void) {
+    if (g_zshm) munmap(g_zshm, g_zlen);
+    free(g_v_view);
+    g_zshm = NULL; g_zr = NULL; g_v_view = NULL;
+    g_v_loaded = -1; g_v_ok = 0;
+}
+
+/* Decode path in a child and leave the kept copy in g_zshm. 0, or -1 with g_zr->err. */
+static int viewer_load(const char *path) {
+    int status = 0;
+    pid_t pid;
+    if (!g_zshm) {
+        g_zlen = (size_t)ZPIX_MAX * 3 + sizeof(struct vshm);
+        g_zshm = mmap(NULL, g_zlen, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (g_zshm == MAP_FAILED) { g_zshm = NULL; return -1; }
+        g_zr = (struct vshm *)(g_zshm + (size_t)ZPIX_MAX * 3);
+    }
+    memset(g_zr, 0, sizeof(*g_zr));
+    pid = fork();
+    if (pid == 0) {
+        struct image im = {0, 0, NULL};
+        struct vshm *r = g_zr;
+        int fd = open("/proc/self/oom_score_adj", O_WRONLY);
+        if (fd >= 0) { if (write(fd, "1000", 4) < 0) { /* older kernel */ } close(fd); }
+        g_ofd = -1;                 /* a crash in this child must not switch the parent's overlay off */
+        if (load_image(path, &im, r->err, sizeof(r->err)) == 0) {
+            int sw = im.w, sh = im.h;
+            if ((unsigned long long)sw * sh > ZPIX_MAX) {
+                double f = sqrt((double)ZPIX_MAX / ((double)sw * sh));
+                sw = (int)(sw * f); sh = (int)(sh * f);
+                if (sw < 1) sw = 1;
+                if (sh < 1) sh = 1;
+            }
+            scale_image(g_zshm, sw, sh, &im);
+            r->w = im.w; r->h = im.h; r->sw = sw; r->sh = sh;
+            r->rot = exif_rotation(path);
+            r->ok = 1;
+        }
+        _exit(0);
+    }
+    if (pid < 0) { snprintf(g_zr->err, sizeof(g_zr->err), "cannot start the decoder: %s", strerror(errno)); return -1; }
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) ;
+    if (WIFSIGNALED(status)) {
+        g_zr->ok = 0;
+        snprintf(g_zr->err, sizeof(g_zr->err), WTERMSIG(status) == SIGKILL ?
+                 "not enough free memory to decode this picture" : "the decoder crashed (signal %d)",
+                 WTERMSIG(status));
+    }
+    return g_zr->ok ? 0 : -1;
+}
+
+/* kept-copy pixel for rotated-picture coordinates (u,v); the caller keeps them in range */
+static const uint8_t *vsrc(int u, int v) {
+    int sw = g_zr->sw, sh = g_zr->sh, x, y;
+    switch (g_v_rot) {
+    case 0: x = u; y = v; break;
+    case 1: x = v; y = sh - 1 - u; break;
+    case 2: x = sw - 1 - u; y = sh - 1 - v; break;
+    default: x = sw - 1 - v; y = u; break;
+    }
+    return g_zshm + ((size_t)y * sw + x) * 3;
+}
+
+static void viewer_dims(int *rw, int *rh) {
+    if (g_v_rot & 1) { *rw = g_zr->sh; *rh = g_zr->sw; } else { *rw = g_zr->sw; *rh = g_zr->sh; }
+}
+
+/* screen pixels per rotated-picture pixel */
+static float viewer_scale(void) {
+    int rw, rh;
+    float fx, fy;
+    viewer_dims(&rw, &rh);
+    fx = (float)W / rw; fy = (float)H / rh;
+    return (fx < fy ? fx : fy) * zoom_levels[g_v_zi];
+}
+
+static void viewer_clamp(void) {
+    int rw, rh;
+    float sc = viewer_scale(), hw = W / 2.0f / sc, hh = H / 2.0f / sc;
+    viewer_dims(&rw, &rh);
+    if (rw <= 2 * hw) g_v_cx = rw / 2.0f;
+    else if (g_v_cx < hw) g_v_cx = hw;
+    else if (g_v_cx > rw - hw) g_v_cx = rw - hw;
+    if (rh <= 2 * hh) g_v_cy = rh / 2.0f;
+    else if (g_v_cy < hh) g_v_cy = hh;
+    else if (g_v_cy > rh - hh) g_v_cy = rh - hh;
+}
+
+static void viewer_recentre(void) {
+    int rw, rh;
+    viewer_dims(&rw, &rh);
+    g_v_cx = rw / 2.0f; g_v_cy = rh / 2.0f;
+    viewer_clamp();
+}
+
+/* Render the view into g_v_view. Shrinking averages source blocks, enlarging blends the
+ * four nearest pixels; fast (while dragging) takes the nearest pixel. */
+static void viewer_render(int fast) {
+    int rw, rh, dx, dy;
+    float sc = viewer_scale(), step = 1 / sc;
+    float u0 = g_v_cx - W / 2.0f * step, v0 = g_v_cy - H / 2.0f * step;
+    viewer_dims(&rw, &rh);
+    for (dy = 0; dy < H; dy++) {
+        uint8_t *d = g_v_view + (size_t)dy * W * 3;
+        float vf = v0 + dy * step;
+        int va = (int)floorf(vf), vb = (int)floorf(vf + step);
+        for (dx = 0; dx < W; dx++, d += 3) {
+            float uf = u0 + dx * step;
+            int ua = (int)floorf(uf), ub = (int)floorf(uf + step);
+            float uc = uf + step / 2, vc = vf + step / 2;
+            if (uc < 0 || vc < 0 || uc >= rw || vc >= rh) { d[0] = d[1] = d[2] = 0; continue; }
+            if (fast || (step > 0.999f && step < 1.25f)) {
+                const uint8_t *s = vsrc((int)uc, (int)vc);
+                d[0] = s[0]; d[1] = s[1]; d[2] = s[2];
+            } else if (step >= 1.25f) {
+                unsigned r = 0, g = 0, b = 0, cnt = 0;
+                int u, v, a0 = ua < 0 ? 0 : ua, a1 = ub > rw ? rw : ub, b0 = va < 0 ? 0 : va, b1 = vb > rh ? rh : vb;
+                if (a1 <= a0) a1 = a0 + 1;
+                if (b1 <= b0) b1 = b0 + 1;
+                if (a1 > rw) { a0 = rw - 1; a1 = rw; }
+                if (b1 > rh) { b0 = rh - 1; b1 = rh; }
+                for (v = b0; v < b1; v++)
+                    for (u = a0; u < a1; u++) {
+                        const uint8_t *s = vsrc(u, v);
+                        r += s[0]; g += s[1]; b += s[2]; cnt++;
+                    }
+                d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt;
+            } else {
+                float fu = uc - 0.5f, fv = vc - 0.5f;
+                int iu = (int)floorf(fu), iv = (int)floorf(fv), k;
+                int wu = (int)((fu - iu) * 256), wv = (int)((fv - iv) * 256);
+                int u1 = iu + 1 < rw ? iu + 1 : rw - 1, v1 = iv + 1 < rh ? iv + 1 : rh - 1;
+                const uint8_t *p00, *p10, *p01, *p11;
+                if (iu < 0) { iu = 0; wu = 0; }
+                if (iv < 0) { iv = 0; wv = 0; }
+                p00 = vsrc(iu, iv); p10 = vsrc(u1, iv); p01 = vsrc(iu, v1); p11 = vsrc(u1, v1);
+                for (k = 0; k < 3; k++) {
+                    int top = p00[k] * (256 - wu) + p10[k] * wu, bot = p01[k] * (256 - wu) + p11[k] * wu;
+                    d[k] = (top * (256 - wv) + bot * wv) >> 16;
+                }
+            }
+        }
+    }
+}
+
+/* button positions */
+#define VB_PREV_X 12
+#define VB_NEXT_X (W - 12 - BTNC_W)
+#define VB_SIDE_Y (H / 2 - BTNC_W / 2)
+#define VB_ROW_Y (H - BTNC_W - 11)
+#define VB_ROT_X ((W - 3 * BTNC_W - 24) / 2)
+#define VB_ZOUT_X (VB_ROT_X + BTNC_W + 12)
+#define VB_ZIN_X (VB_ZOUT_X + BTNC_W + 12)
+#define C_DIM RGB(70, 70, 70)
+
+static void draw_side_buttons(void) {
+    int cy = VB_SIDE_Y + BTNC_W / 2, cx;
+    if (g_nimgs < 2) return;
+    draw_btn_box(VB_PREV_X, VB_SIDE_Y);
+    cx = VB_PREV_X + BTNC_W / 2;
+    line(cx + 6, cy - 13, cx - 7, cy, 2, C_WHITE);
+    line(cx - 7, cy, cx + 6, cy + 13, 2, C_WHITE);
+    draw_btn_box(VB_NEXT_X, VB_SIDE_Y);
+    cx = VB_NEXT_X + BTNC_W / 2;
+    line(cx - 6, cy - 13, cx + 7, cy, 2, C_WHITE);
+    line(cx + 7, cy, cx - 6, cy + 13, 2, C_WHITE);
+}
+
+static void viewer_controls(void) {
+    char label[160];
+    int cx, cy = VB_ROW_Y + BTNC_W / 2, i, tw;
+    rgb c;
+    draw_back_button();
+    draw_side_buttons();
+    /* rotate: three quarters of a circle, clockwise, with an arrow head at its end */
+    draw_btn_box(VB_ROT_X, VB_ROW_Y);
+    cx = VB_ROT_X + BTNC_W / 2;
+    for (i = 0; i < 18; i++) {
+        double a0 = (-90 + i * 15) * M_PI / 180, a1 = (-90 + (i + 1) * 15) * M_PI / 180;
+        line(cx + (int)lround(12 * cos(a0)), cy + (int)lround(12 * sin(a0)),
+             cx + (int)lround(12 * cos(a1)), cy + (int)lround(12 * sin(a1)), 2, C_WHITE);
+    }
+    line(cx - 12, cy, cx - 19, cy + 7, 2, C_WHITE);     /* head at the 9 o'clock end, pointing up */
+    line(cx - 12, cy, cx - 5, cy + 7, 2, C_WHITE);
+    /* zoom out / in */
+    draw_btn_box(VB_ZOUT_X, VB_ROW_Y);
+    cx = VB_ZOUT_X + BTNC_W / 2;
+    c = g_v_zi > 0 ? C_WHITE : C_DIM;
+    rect(cx - 11, cy - 1, 23, 3, c);
+    draw_btn_box(VB_ZIN_X, VB_ROW_Y);
+    cx = VB_ZIN_X + BTNC_W / 2;
+    c = g_v_zi < ZOOM_N - 1 ? C_WHITE : C_DIM;
+    rect(cx - 11, cy - 1, 23, 3, c);
+    rect(cx - 1, cy - 11, 3, 23, c);
+    /* label: position, name, zoom */
+    snprintf(label, sizeof(label), "%d/%d   %s: %.60s", g_img_idx + 1, g_nimgs, img_label(g_img_idx), g_imgs[g_img_idx]);
+    if (g_v_zi) snprintf(label + strlen(label), sizeof(label) - strlen(label), "   %gx", (double)zoom_levels[g_v_zi]);
+    tw = text_width(F_SMALL, label);
+    if (tw > BTNC_X - 40) tw = BTNC_X - 40;
+    rect(8, 8, tw + 16, 30, C_BLACK);
+    box(8, 8, tw + 16, 30, C_BOX);
+    text(16, 16, F_SMALL, C_WHITE, label);
+}
+
+static void draw_viewer(void) {
+    char path[400];
+    if (!g_nimgs) {
+        draw_title("Image viewer");
+        text(48, 100, F_LIST, C_WHITE, "No images found.");
+        text(48, 160, F_SMALL, C_GREY, "Put pictures in homebrew/images/ on a USB drive or the SD card.");
+#ifdef HB_HAVE_STB
+        text(48, 190, F_SMALL, C_GREY, "Formats: JPEG, PNG, BMP.");
+#else
+        text(48, 190, F_SMALL, C_GREY, "Formats: BMP (24/32 bit) in this build.");
+#endif
+        draw_back_button();
+        return;
+    }
+    if (g_v_loaded != g_img_idx) {
+        long t0 = now_ms();
+        img_path(g_img_idx, path, sizeof(path));
+        if (g_fbfd >= 0) {               /* a large photo takes a while: say so first, in the label's place */
+            char label[160];
+            int tw;
+            snprintf(label, sizeof(label), "Loading %d/%d   %s: %.60s", g_img_idx + 1, g_nimgs,
+                     img_label(g_img_idx), g_imgs[g_img_idx]);
+            tw = text_width(F_SMALL, label);
+            if (tw > BTNC_X - 40) tw = BTNC_X - 40;
+            rect(8, 8, tw + 16, 30, C_BLACK);
+            box(8, 8, tw + 16, 30, C_BOX);
+            text(16, 16, F_SMALL, C_WHITE, label);
+            present();
+        }
+        if (!g_v_view) g_v_view = malloc((size_t)W * H * 3);
+        g_v_ok = g_v_view && viewer_load(path) == 0;
+        g_v_loaded = g_img_idx;
+        if (g_v_ok) {
+            g_v_rot = g_v_userrot[g_img_idx] >= 0 ? g_v_userrot[g_img_idx] : g_zr->rot;
+            g_v_zi = 0; g_v_fast = 0; g_v_viewdirty = 1;
+            viewer_recentre();
+            logf_("viewer: %s %dx%d (kept %dx%d, rotation %d) shown in %ld ms", g_imgs[g_img_idx],
+                  g_zr->w, g_zr->h, g_zr->sw, g_zr->sh, g_v_rot, now_ms() - t0);
+        } else {
+            logf_("viewer: %s: %s", g_imgs[g_img_idx], g_zr ? g_zr->err : "out of memory");
+        }
+        g_v_ctl = 1; g_v_ctl_since = now_ms();
+    }
+    if (!g_v_ok) {
+        draw_title("Image viewer");
+        text(48, 100, F_LIST, C_WHITE, "This picture cannot be shown.");
+        textf(48, 160, F_SMALL, C_GREY, "%d/%d   %.70s", g_img_idx + 1, g_nimgs, g_imgs[g_img_idx]);
+        textf(48, 190, F_SMALL, C_GREY, "%.90s", g_zr ? g_zr->err : "out of memory");
+        draw_back_button();
+        draw_side_buttons();
+        return;
+    }
+    if (g_v_viewdirty) { viewer_render(g_v_fast); g_v_viewdirty = 0; }
+    memcpy(g_cv, g_v_view, (size_t)W * H * 3);
+    if (g_v_ctl) viewer_controls();
+}
+
+static void viewer_step(int d) {
+    if (g_nimgs > 1) g_img_idx = (g_img_idx + g_nimgs + d) % g_nimgs;
+}
+
+/* A tap in the viewer: returns the next page. */
+static int viewer_tap(int x, int y) {
+    if (btn_hit(BTNC_X, BACK_Y, x, y) && (g_v_ctl || !g_v_ok || !g_nimgs)) return g_v_back;
+    if (!g_nimgs) return PAGE_VIEWER;
+    if (g_v_fast) { g_v_fast = 0; g_v_viewdirty = 1; }   /* a short drag that ended as a tap */
+    if (g_v_ok && !g_v_ctl) { g_v_ctl = 1; g_v_ctl_since = now_ms(); return PAGE_VIEWER; }
+    g_v_ctl_since = now_ms();
+    if (g_nimgs > 1 && btn_hit(VB_PREV_X, VB_SIDE_Y, x, y)) { viewer_step(-1); return PAGE_VIEWER; }
+    if (g_nimgs > 1 && btn_hit(VB_NEXT_X, VB_SIDE_Y, x, y)) { viewer_step(1); return PAGE_VIEWER; }
+    if (!g_v_ok) return PAGE_VIEWER;
+    if (btn_hit(VB_ROT_X, VB_ROW_Y, x, y)) {
+        g_v_rot = (g_v_rot + 1) & 3;
+        g_v_userrot[g_img_idx] = g_v_rot;
+        g_v_zi = 0;
+        viewer_recentre();
+        g_v_viewdirty = 1;
+        logf_("viewer: rotation %d", g_v_rot);
+    } else if (btn_hit(VB_ZOUT_X, VB_ROW_Y, x, y)) {
+        if (g_v_zi > 0) { g_v_zi--; viewer_clamp(); g_v_viewdirty = 1; logf_("viewer: zoom %gx", (double)zoom_levels[g_v_zi]); }
+    } else if (btn_hit(VB_ZIN_X, VB_ROW_Y, x, y)) {
+        if (g_v_zi < ZOOM_N - 1) { g_v_zi++; viewer_clamp(); g_v_viewdirty = 1; logf_("viewer: zoom %gx", (double)zoom_levels[g_v_zi]); }
+    } else {
+        g_v_ctl = 0;                     /* a tap on the picture hides the controls */
+    }
+    return PAGE_VIEWER;
+}
+
+/* Finger moved (or, with end set, was lifted after a drag). Returns 1 to redraw. */
+static int viewer_drag(int end) {
+    if (!g_v_ok) return 0;
+    if (g_v_zi > 0) {
+        float step = 1 / viewer_scale();
+        g_v_cx -= g_t_dx * step; g_v_cy -= g_t_dy * step;
+        viewer_clamp();
+        g_v_fast = !end;
+        g_v_viewdirty = 1;
+        if (end) logf_("viewer: panned to %.0f,%.0f", (double)g_v_cx, (double)g_v_cy);
+        return 1;
+    }
+    if (end && abs(g_t_sx - g_t_x0) > 80 && abs(g_t_sx - g_t_x0) > 2 * abs(g_t_sy - g_t_y0)) {
+        viewer_step(g_t_sx < g_t_x0 ? 1 : -1);     /* swipe left = next */
+        return 1;
+    }
+    return 0;
+}
+
+/* Called every loop turn in the viewer: hides the controls when their time is up. */
+static int viewer_tick(void) {
+    if (g_v_ok && g_v_ctl && now_ms() - g_v_ctl_since > g_ctl_hide_ms) { g_v_ctl = 0; return 1; }
+    return 0;
+}
+
+/* ---- system info reports: run shell commands, show the text, save it to the card ---- */
+
+struct report { const char *label, *slug, *script; };
+static const struct report reports[] = {
+    /* first, so it is one tap away: our own logs and what is using the small /tmp. The
+     * environment dump carries the same, but it failed in the first car test and its
+     * message was gone before it could be read. */
+    { "Homebrew logs", "logs",
+      "for f in /dev/shm/hb.log /tmp/hb.log /dev/shm/albumart/log /tmp/albumart/log; do"
+      " [ -e $f ] && { echo \"== $f\"; tail -n 150 $f; echo; }; done;"
+      "echo '== df'; df 2>&1; echo; echo '== /tmp'; ls -la /tmp 2>&1; echo; echo '== /dev/shm'; ls -la /dev/shm /dev/shm/albumart 2>&1" },
+    { "Overview", "overview",
+      "echo '== firmware (stdplus.ini)'; cat /pss1/stdplus.ini 2>/dev/null || cat /opt/stdplus.ini;"
+      "echo; echo '== kernel'; cat /proc/version; echo; echo '== cmdline'; cat /proc/cmdline;"
+      "echo; echo '== uptime / load'; cat /proc/uptime /proc/loadavg; echo; echo '== date'; date" },
+    { "Memory and CPU", "memcpu",
+      "echo '== meminfo'; cat /proc/meminfo; echo; echo '== cpuinfo'; cat /proc/cpuinfo;"
+      "echo; echo '== loadavg'; cat /proc/loadavg" },
+    { "Processes", "processes", "ps" },
+    { "Storage", "storage",
+      "echo '== mounts'; cat /proc/mounts; echo; echo '== df'; df 2>&1; echo;"
+      "echo '== partitions'; cat /proc/partitions; echo; echo '== mtd'; cat /proc/mtd 2>&1" },
+    { "Devices", "devices",
+      "echo '== input devices'; cat /proc/bus/input/devices; echo '== framebuffers'; cat /proc/fb;"
+      "echo; echo '== usb'; lsusb 2>&1; echo; echo '== modules'; cat /proc/modules;"
+      "echo; echo '== /dev'; ls /dev" },
+    { "Network", "network",
+      "echo '== ifconfig'; ifconfig -a 2>&1; echo '== routes'; cat /proc/net/route;"
+      "echo; echo '== resolv.conf'; cat /etc/resolv.conf 2>&1" },
+    { "Kernel log", "dmesg", "dmesg 2>&1" },
+    { "Interrupts and I/O", "irq_io",
+      "echo '== interrupts'; cat /proc/interrupts; echo; echo '== iomem'; cat /proc/iomem;"
+      "echo; echo '== devices'; cat /proc/devices" },
+};
+#define REPORT_N ((int)(sizeof(reports) / sizeof(reports[0])))
+static const char *report_labels[REPORT_N];
+static struct list report_list = { "System info", REPORT_N, 0, report_labels };
+
+#define TEXT_X 16
+#define TEXT_WMAX 690               /* wrap width in pixels (left of the scroll column) */
+#define TEXT_Y0 76
+#define TEXT_LINE_H 25
+#define TEXT_ROWS 15
+#define TEXT_MAX (256 * 1024)
+static char *g_txt, **g_txt_line;   /* wrapped text: NUL-separated lines + pointers */
+static int g_txt_lines, g_txt_top;
+static char g_txt_title[40], g_txt_status[176];
+
+/* Save buf to homebrew/reports/<slug>_NNN.txt (first unused number) on the first drive
+ * that already has a homebrew/ folder (USB before SD), or else on the first drive. */
+static void save_report(const char *slug, const char *buf, size_t len) {
+    char path[220], dir[160];
+    struct stat st;
+    int n, fd = -1, k, pick = -1;
+    drives_scan();
+    for (k = 0; k < g_ndrv && pick < 0; k++) {
+        snprintf(dir, sizeof(dir), "%s/homebrew", g_drv[k].mnt);
+        if (!stat(dir, &st) && S_ISDIR(st.st_mode)) pick = k;
+    }
+    if (pick < 0 && g_ndrv) pick = 0;
+    if (pick < 0) { snprintf(g_txt_status, sizeof(g_txt_status), "Not saved: no USB drive or SD card"); return; }
+    snprintf(dir, sizeof(dir), "%s/homebrew", g_drv[pick].mnt);
+    mkdir(dir, 0777);
+    snprintf(dir, sizeof(dir), "%s/homebrew/reports", g_drv[pick].mnt);
+    mkdir(dir, 0777);
+    for (n = 1; n < 1000 && fd < 0; n++) {
+        snprintf(path, sizeof(path), "%s/%s_%03d.txt", dir, slug, n);
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd < 0 && errno != EEXIST) break;
+    }
+    if (fd < 0) { snprintf(g_txt_status, sizeof(g_txt_status), "Not saved: %s", strerror(errno)); return; }
+    if (write(fd, buf, len) != (ssize_t)len || fsync(fd)) {
+        snprintf(g_txt_status, sizeof(g_txt_status), "Not saved: %s", strerror(errno));
+        close(fd); unlink(path); return;
+    }
+    close(fd);
+    snprintf(g_txt_status, sizeof(g_txt_status), "Saved to %s: %s", g_drv[pick].label, path + strlen(g_drv[pick].mnt) + 1);
+    logf_("report saved: %s (%u bytes)", path, (unsigned)len);
+}
+
+/* Wrap len bytes of text by pixel width into g_txt / g_txt_line for the text page. UTF-8
+ * is kept (a multi-byte character is never split); a tab becomes four spaces, other
+ * control characters a '?'. */
+static void text_set(const char *raw, size_t len) {
+    size_t i = 0, cap_lines = len + 2;
+    float wpx = 0;
+    char *o;
+    free(g_txt); free(g_txt_line); g_txt = NULL; g_txt_line = NULL; g_txt_lines = g_txt_top = 0;
+    g_txt = malloc(len * 5 + 8);                   /* worst case: every character a line of its own */
+    g_txt_line = malloc(cap_lines * sizeof(char *));
+    if (!g_txt || !g_txt_line) { free(g_txt); free(g_txt_line); g_txt = NULL; g_txt_line = NULL; return; }
+    o = g_txt;
+    g_txt_line[0] = o;
+    while (i < len) {
+        unsigned char c = raw[i];
+        int n = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1, reps = 1, k, cp;
+        const char *q;
+        float adv;
+        if (c == '\r') { i++; continue; }
+        if (c == '\n') { *o++ = 0; g_txt_line[++g_txt_lines] = o; wpx = 0; i++; continue; }
+        if (i + n > len) n = 1;
+        for (k = 1; k < n; k++) if (((unsigned char)raw[i + k] & 0xc0) != 0x80) { n = 1; break; }
+        if (n == 1) {
+            if (c == '\t') { c = ' '; reps = 4; }
+            else if (c < 32 || c > 126) c = '?';
+            cp = c;
+        } else {
+            char tmp[5];
+            memcpy(tmp, raw + i, n); tmp[n] = 0;
+            q = tmp;
+            cp = utf8_next(&q);
+        }
+        adv = glyph_adv(cp, F_SMALL);
+        while (reps--) {
+            if (wpx + adv > TEXT_WMAX) { *o++ = 0; g_txt_line[++g_txt_lines] = o; wpx = 0; }
+            if (n == 1) *o++ = c; else { memcpy(o, raw + i, n); o += n; }
+            wpx += adv;
+        }
+        i += n;
+    }
+    *o = 0;
+    if (o > g_txt_line[g_txt_lines]) g_txt_lines++;
+}
+
+/* Run a shell script, wrap its output for the text page; slug: also save it to the card. */
+static void run_text(const char *title, const char *script, const char *slug) {
+    char cmd[1024], *raw = malloc(TEXT_MAX);
+    size_t len = 0;
+    FILE *fp;
+    snprintf(g_txt_title, sizeof(g_txt_title), "%s", title);
+    g_txt_status[0] = 0;
+    if (!raw) { text_set("", 0); snprintf(g_txt_status, sizeof(g_txt_status), "Out of memory"); return; }
+    snprintf(cmd, sizeof(cmd), "( %s ) 2>&1", script);
+    fp = popen(cmd, "r");
+    if (fp) {
+        size_t got;
+        while (len < TEXT_MAX && (got = fread(raw + len, 1, TEXT_MAX - len, fp)) > 0) len += got;
+        pclose(fp);
+    } else {
+        len = snprintf(raw, TEXT_MAX, "cannot run the report: %s\n", strerror(errno));
+    }
+    logf_("report %s: %u bytes", slug ? slug : title, (unsigned)len);
+    if (slug) save_report(slug, raw, len);
+
+    text_set(raw, len);
+    free(raw);
+}
+
+static void run_report(int idx) { run_text(reports[idx].label, reports[idx].script, reports[idx].slug); }
+
+static int g_txt_back = PAGE_REPORTS;   /* page the text page's back button returns to */
+
+static void draw_text_page(void) {
+    int i, pages = (g_txt_lines + TEXT_ROWS - 1) / TEXT_ROWS;
+    draw_title(g_txt_title);
+    draw_back_button();
+    for (i = 0; i < TEXT_ROWS && g_txt_line && g_txt_top + i < g_txt_lines; i++)
+        text(TEXT_X, TEXT_Y0 + i * TEXT_LINE_H, F_SMALL, C_WHITE, g_txt_line[g_txt_top + i]);
+    textf(TEXT_X, H - 22, F_SMALL, C_GREY, "%d/%d   %.70s", g_txt_top / TEXT_ROWS + 1, pages ? pages : 1, g_txt_status);
+    draw_scroll(g_txt_top > 0, g_txt_top + TEXT_ROWS < g_txt_lines, g_txt_top / TEXT_ROWS, pages);
+}
+
+/* ---- file browser ----
+ * Top level: the drives (USB first, then SD) and the system's root directory. Below
+ * that, one directory per page list: folders first, then files, by name. A folder opens;
+ * a picture opens in the viewer with the other pictures of that folder as its list; any
+ * other regular file opens as text (first TEXT_MAX bytes). The back button goes up one
+ * folder, and from the top level to the menu. Nothing is ever written. */
+#define FE_MAX 2000
+struct fent { char name[200]; char target[100]; unsigned char dir; long long size; };
+static struct fent *g_fe;
+static int g_fn, g_ftop, g_ferr;
+static char g_fpath[400];            /* "" = top level */
+static char g_froot[100], g_frootlabel[8];   /* the top-level entry the current path is under */
+
+static int fent_cmp(const void *a, const void *b) {
+    const struct fent *x = a, *y = b;
+    if (x->dir != y->dir) return y->dir - x->dir;
+    return strcasecmp(x->name, y->name);
+}
+
+static void files_load(void) {
+    g_fn = 0; g_ftop = 0; g_ferr = 0;
+    if (!g_fe) g_fe = malloc(FE_MAX * sizeof(*g_fe));
+    if (!g_fe) { g_ferr = ENOMEM; return; }
+    if (!g_fpath[0]) {
+        int k;
+        drives_scan();
+        for (k = 0; k < g_ndrv && g_fn < FE_MAX - 1; k++) {
+            struct fent *e = &g_fe[g_fn++];
+            snprintf(e->name, sizeof(e->name), "%s", !strncmp(g_drv[k].label, "USB", 3) ? "USB drive" : "SD card");
+            if (g_drv[k].label[strlen(g_drv[k].label) - 1] >= '2')      /* second USB / SD: keep its number */
+                snprintf(e->name, sizeof(e->name), "%s %s", !strncmp(g_drv[k].label, "USB", 3) ? "USB drive" : "SD card",
+                         g_drv[k].label + (g_drv[k].label[0] == 'U' ? 3 : 2));
+            snprintf(e->target, sizeof(e->target), "%s", g_drv[k].mnt);
+            e->dir = 1; e->size = 0;
+        }
+        snprintf(g_fe[g_fn].name, sizeof(g_fe[0].name), "System files");
+        snprintf(g_fe[g_fn].target, sizeof(g_fe[0].target), "/");
+        g_fe[g_fn].dir = 1; g_fe[g_fn].size = 0;
+        g_fn++;
+        return;
+    }
+    {
+        DIR *d = opendir(g_fpath);
+        struct dirent *de;
+        if (!d) { g_ferr = errno; logf_("files: %s: %s", g_fpath, strerror(errno)); return; }
+        while ((de = readdir(d)) && g_fn < FE_MAX) {
+            struct fent *e = &g_fe[g_fn];
+            struct stat st;
+            char p[640];
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            if (strlen(de->d_name) >= sizeof(e->name)) continue;
+            strcpy(e->name, de->d_name);
+            e->target[0] = 0;
+            snprintf(p, sizeof(p), "%s/%s", strcmp(g_fpath, "/") ? g_fpath : "", de->d_name);
+            if (stat(p, &st)) { e->dir = 0; e->size = -1; }
+            else { e->dir = S_ISDIR(st.st_mode); e->size = S_ISREG(st.st_mode) ? (long long)st.st_size : -1; }
+            g_fn++;
+        }
+        closedir(d);
+        qsort(g_fe, g_fn, sizeof(*g_fe), fent_cmp);
+        logf_("files: %s: %d entries", g_fpath, g_fn);
+    }
+}
+
+/* s shortened with "..." to fit maxpx at this size */
+static void fit_label(char *out, size_t outsz, const char *s, int size, int maxpx) {
+    size_t n = strlen(s);
+    snprintf(out, outsz, "%s", s);
+    if (text_width(size, out) <= maxpx) return;
+    while (n > 1) {
+        n--;
+        while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80) n--;      /* never cut inside a UTF-8 character */
+        if (n + 4 > outsz) continue;
+        memcpy(out, s, n); strcpy(out + n, "...");
+        if (text_width(size, out) <= maxpx) return;
+    }
+}
+
+static void size_text(long long sz, char *out, size_t outsz) {
+    if (sz < 0) out[0] = 0;
+    else if (sz < 1024) snprintf(out, outsz, "%lld B", sz);
+    else if (sz < 1024 * 1024) snprintf(out, outsz, "%lld KB", (sz + 512) / 1024);
+    else snprintf(out, outsz, "%.1f MB", sz / 1048576.0);
+}
+
+static void draw_files(void) {
+    char title[200], lab[260], szs[24];
+    const char *t = "Files";
+    int i, pages = (g_fn + ROWS_PER_PAGE - 1) / ROWS_PER_PAGE;
+    if (g_fpath[0]) {
+        const char *rest = g_fpath + strlen(g_froot);
+        /* the path below the drive, e.g. "USB: music/album" */
+        if (!strcmp(g_froot, "/")) snprintf(title, sizeof(title), "%s", g_fpath);
+        else snprintf(title, sizeof(title), "%s:%s%s", g_frootlabel, *rest ? " " : "", *rest == '/' ? rest + 1 : rest);
+        t = title;
+        if (text_width(F_TITLE, t) > BTNC_X - 50) {      /* long path: keep its end */
+            const char *q = t + strlen(t);
+            while (q > t && text_width(F_TITLE, q - 1) < BTNC_X - 90) { q--; while (q > t && ((unsigned char)*q & 0xc0) == 0x80) q--; }
+            snprintf(lab, sizeof(lab), "...%s", q);
+            snprintf(title, sizeof(title), "%s", lab);
+            t = title;
+        }
+    }
+    draw_title(t);
+    draw_back_button();
+    if (g_ferr) { text(48, 100, F_LIST, C_WHITE, "This folder cannot be read."); textf(48, 160, F_SMALL, C_GREY, "%s", strerror(g_ferr)); return; }
+    if (!g_fn) { text(48, 100, F_LIST, C_WHITE, "Empty folder."); return; }
+    for (i = 0; i < ROWS_PER_PAGE && g_ftop + i < g_fn; i++) {
+        const struct fent *e = &g_fe[g_ftop + i];
+        int y = ROW_Y0 + i * ROW_PITCH, sw = 0;
+        szs[0] = 0;
+        if (!e->dir && !e->target[0]) size_text(e->size, szs, sizeof(szs));
+        if (szs[0]) sw = text_width(F_SMALL, szs) + 24;
+        if (e->dir && !e->target[0]) snprintf(lab + 200, 56, "/");      /* scratch for the suffix */
+        else lab[200] = 0;
+        {
+            char nm[220];
+            snprintf(nm, sizeof(nm), "%s%s", e->name, lab + 200);
+            fit_label(lab, 200, nm, F_LIST, ROW_W - 44 - sw);
+        }
+        draw_row(i, lab);
+        if (szs[0]) text(ROW_X + ROW_W - sw, y + 24, F_SMALL, RGB(40, 40, 40), szs);
+    }
+    if (g_fn > ROWS_PER_PAGE) draw_scroll(g_ftop > 0, g_ftop + ROWS_PER_PAGE < g_fn, g_ftop / ROWS_PER_PAGE, pages);
+}
+
+static void text_set(const char *raw, size_t len);
+static int g_txt_back;
+
+/* Show a file as text: the first TEXT_MAX bytes. Opened non-blocking, so a file that
+ * would wait for data (e.g. /proc/kmsg) just shows what is there. */
+static int files_open_text(const char *path, const char *name, long long size) {
+    char *raw = malloc(TEXT_MAX);
+    size_t len = 0;
+    int fd;
+    struct stat st;
+    snprintf(g_txt_title, sizeof(g_txt_title), "%s", name);
+    g_txt_status[0] = 0;
+    if (!raw) { text_set("", 0); snprintf(g_txt_status, sizeof(g_txt_status), "Out of memory"); return PAGE_TEXT; }
+    if (stat(path, &st) || !S_ISREG(st.st_mode)) {
+        len = snprintf(raw, TEXT_MAX, "Not a regular file, so it is not opened.\n");
+    } else if ((fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) {
+        len = snprintf(raw, TEXT_MAX, "Cannot open: %s\n", strerror(errno));
+    } else {
+        for (;;) {
+            ssize_t n = read(fd, raw + len, TEXT_MAX - len);
+            if (n <= 0) break;
+            len += n;
+            if (len >= TEXT_MAX) break;
+        }
+        close(fd);
+        if (size > (long long)len) snprintf(g_txt_status, sizeof(g_txt_status), "first %u KB of %lld KB", (unsigned)(len / 1024), size / 1024);
+        else snprintf(g_txt_status, sizeof(g_txt_status), "%u bytes", (unsigned)len);
+        if (!len) len = snprintf(raw, TEXT_MAX, "(empty)\n");
+    }
+    logf_("files: text %s, %u bytes shown", path, (unsigned)len);
+    text_set(raw, len);
+    free(raw);
+    g_txt_back = PAGE_FILES;
+    return PAGE_TEXT;
+}
+
+static int files_tap(int x, int y) {
+    int hit = hit_buttons(x, y), i;
+    char p[640];
+    if (hit == HIT_BACK) {
+        char *slash;
+        if (!g_fpath[0]) return PAGE_MENU;
+        if (!strcmp(g_fpath, g_froot)) g_fpath[0] = 0;                  /* top of a drive: back to the drives */
+        else if ((slash = strrchr(g_fpath, '/')) == g_fpath) strcpy(g_fpath, "/");
+        else if (slash) *slash = 0;
+        files_load();
+        return PAGE_FILES;
+    }
+    if (g_fn > ROWS_PER_PAGE) {
+        if (hit == HIT_UP) { if (g_ftop >= ROWS_PER_PAGE) g_ftop -= ROWS_PER_PAGE; return PAGE_FILES; }
+        if (hit == HIT_DOWN) { if (g_ftop + ROWS_PER_PAGE < g_fn) g_ftop += ROWS_PER_PAGE; return PAGE_FILES; }
+    }
+    if (hit != HIT_NONE || x < ROW_X || x >= ROW_X + ROW_W || y < ROW_Y0) return PAGE_FILES;
+    i = (y - ROW_Y0) / ROW_PITCH;
+    if ((y - ROW_Y0) % ROW_PITCH >= ROW_H || g_ftop + i >= g_fn) return PAGE_FILES;
+    i += g_ftop;
+    if (g_fe[i].target[0]) {                                            /* a drive or the system root */
+        snprintf(g_fpath, sizeof(g_fpath), "%s", g_fe[i].target);
+        snprintf(g_froot, sizeof(g_froot), "%s", g_fe[i].target);
+        snprintf(g_frootlabel, sizeof(g_frootlabel), "%s", !strcmp(g_froot, "/") ? "/" : !strncmp(g_fe[i].name, "USB", 3) ? "USB" : "SD");
+        files_load();
+        return PAGE_FILES;
+    }
+    snprintf(p, sizeof(p), "%s/%s", strcmp(g_fpath, "/") ? g_fpath : "", g_fe[i].name);
+    if (g_fe[i].dir) {
+        if (strlen(p) < sizeof(g_fpath)) { strcpy(g_fpath, p); files_load(); }
+        return PAGE_FILES;
+    }
+    if (image_supported(g_fe[i].name)) {                                /* viewer over this folder's pictures */
+        int k;
+        g_nimgs = 0; g_img_idx = 0;
+        memset(g_v_userrot, -1, sizeof(g_v_userrot));
+        snprintf(g_img_dir, sizeof(g_img_dir), "%s", g_fpath);
+        snprintf(g_img_dirlabel, sizeof(g_img_dirlabel), "%s", g_frootlabel);
+        for (k = 0; k < g_fn && g_nimgs < MAX_IMAGES; k++) {
+            if (g_fe[k].dir || !image_supported(g_fe[k].name) || strlen(g_fe[k].name) >= sizeof(g_imgs[0])) continue;
+            if (k == i) g_img_idx = g_nimgs;
+            strcpy(g_imgs[g_nimgs++], g_fe[k].name);
+        }
+        g_v_loaded = -1;
+        g_v_back = PAGE_FILES;
+        logf_("files: viewer on %s, %d picture(s), starting at %d", g_fpath, g_nimgs, g_img_idx + 1);
+        return PAGE_VIEWER;
+    }
+    return files_open_text(p, g_fe[i].name, g_fe[i].size);
+}
+
+static void draw_page(int page) {
+    if (page == PAGE_MENU) draw_list(&main_list);
+    else if (page == PAGE_FILES) draw_files();
+    else if (page == PAGE_VIEWER) draw_viewer();
+    else if (page == PAGE_CARD) draw_card();
+    else if (page == PAGE_REPORTS) draw_list(&report_list);
+    else if (page == PAGE_TEXT) draw_text_page();
+}
+
+/* A tap at (x,y) on page: returns the next page. */
+static int handle_tap(int page, int x, int y) {
+    int hit;
+    if (page == PAGE_MENU) {
+        hit = list_hit(&main_list, x, y);
+        if (hit == HIT_BACK) return PAGE_EXIT;
+        if (hit == 0) { scan_images(); g_img_idx = 0; g_v_loaded = -1; g_v_back = PAGE_MENU; return PAGE_VIEWER; }
+        if (hit == 1) { g_fpath[0] = 0; files_load(); return PAGE_FILES; }
+        if (hit == 2) { report_list.top = 0; return PAGE_REPORTS; }
+        if (hit == 3) {
+            const char *sc = getenv("HB_ENVDUMP");
+            char cmd[300];
+            draw_title("Environment dump");
+            draw_back_button();
+            text(48, 100, F_LIST, C_WHITE, "Collecting...");
+            if (g_fbfd >= 0) present();
+            snprintf(cmd, sizeof(cmd), "%s --now", sc ? sc : "/opt/hb_envdump.sh");
+            run_text("Environment dump", cmd, "envdump_result");     /* the outcome is also saved as a report */
+            g_txt_back = PAGE_MENU;
+            return PAGE_TEXT;
+        }
+        if (hit == 4) return PAGE_CARD;
+        return PAGE_MENU;
+    }
+    if (page == PAGE_VIEWER) return viewer_tap(x, y);
+    if (page == PAGE_FILES) return files_tap(x, y);
+    if (page == PAGE_REPORTS) {
+        hit = list_hit(&report_list, x, y);
+        if (hit == HIT_BACK) return PAGE_MENU;
+        if (hit >= 0) { run_report(hit); g_txt_back = PAGE_REPORTS; return PAGE_TEXT; }
+        return PAGE_REPORTS;
+    }
+    if (page == PAGE_TEXT) {
+        hit = hit_buttons(x, y);
+        if (hit == HIT_BACK) return g_txt_back;
+        if (hit == HIT_NONE && y >= 70) hit = y >= 70 + (H - 70) / 2 ? HIT_DOWN : HIT_UP;
+        if (hit == HIT_DOWN && g_txt_top + TEXT_ROWS < g_txt_lines) g_txt_top += TEXT_ROWS;
+        if (hit == HIT_UP) g_txt_top = g_txt_top >= TEXT_ROWS ? g_txt_top - TEXT_ROWS : 0;
+        return PAGE_TEXT;
+    }
+    return PAGE_MENU;   /* test card: any touch goes back */
+}
+
+/* ================= keys / main ================= */
+
+static int g_sock = -1, g_key_a = 3, g_key_b = 5, g_hold_ms = 2000;
+static unsigned g_down;
+static long g_both_since;
+static int g_fired;      /* this chord press has already triggered */
+/* Function keys that close an open session when released (hmi handles the same key
+ * itself and shows its page): codes 1-5 and 10 cover RADIO, MEDIA, PHONE, VOICE, APP and
+ * SETUP on PQ and MQB units. Code 6 (press of the tuning dial) and anything else is left
+ * alone. Only a key that went down while the session was open counts, so letting go of
+ * the chord keys after opening does not close it. */
+static unsigned g_close_mask = 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4 | 1u << 5 | 1u << 10;
+static unsigned g_sess_pressed;
+static int g_in_session, g_close_key, g_no_overlay;
+static long g_press_ms[32];          /* when each key went down */
+#define CLOSE_MIN_PRESS_MS 120       /* a shorter press is contact bounce, not a key press */
+
+/* Read forwarded key records and update the chord state. */
+static void keys_read(void) {
+    struct hb_ev ev[4];
+    unsigned chord = (1u << g_key_a) | (1u << g_key_b);
+    ssize_t got = recv(g_sock, ev, sizeof(ev), MSG_DONTWAIT);
+    int i;
+    for (i = 0; i < (int)(got / (ssize_t)sizeof(ev[0])); i++) {
+        unsigned was = g_down;
+        if (ev[i].type != 1 || ev[i].code > 31) continue;
+        if (ev[i].value) g_down |= 1u << ev[i].code;
+        else g_down &= ~(1u << ev[i].code);
+        logf_("key code=%u value=%d down=0x%x", ev[i].code, ev[i].value, g_down);
+        if ((g_down & chord) == chord && (was & chord) != chord) g_both_since = now_ms();
+        if ((g_down & chord) != chord) g_fired = 0;
+        if (ev[i].value && !(was & (1u << ev[i].code))) g_press_ms[ev[i].code] = now_ms();
+        if (g_in_session) {
+            unsigned bit = 1u << ev[i].code;
+            if (ev[i].value) g_sess_pressed |= bit;
+            else if ((g_sess_pressed & bit & g_close_mask) && !g_close_key) {
+                /* a real press only: the keypad may bounce when the chord keys are let go
+                 * right after the session opened (release, press, release within ms) */
+                if (now_ms() - g_press_ms[ev[i].code] >= CLOSE_MIN_PRESS_MS) g_close_key = ev[i].code;
+                else { g_sess_pressed &= ~bit; logf_("key %u: %ld ms press ignored", ev[i].code, now_ms() - g_press_ms[ev[i].code]); }
+            }
+        }
+    }
+}
+
+/* ms until the chord would trigger, 0 if due now, -1 if not pending */
+static int chord_wait(void) {
+    unsigned chord = (1u << g_key_a) | (1u << g_key_b);
+    long left;
+    if ((g_down & chord) != chord || g_fired) return -1;
+    left = g_both_since + g_hold_ms - now_ms();
+    return left > 0 ? (int)left : 0;
+}
+
+static void session(int idle_s) {
+    int page = PAGE_MENU, dirty = 1;
+    long last_touch = now_ms(), last_present = 0;
+    char whybuf[40];
+    const char *why = "back button";
+    {   /* a file homebrew/no_overlay on a drive keeps the session off the overlay plane */
+        int k;
+        struct stat st;
+        char p[160];
+        drives_scan();
+        g_o_disabled = g_no_overlay;
+        for (k = 0; k < g_ndrv && !g_o_disabled; k++) {
+            snprintf(p, sizeof(p), "%s/homebrew/no_overlay", g_drv[k].mnt);
+            if (!stat(p, &st)) g_o_disabled = 1;
+        }
+    }
+    if (fb_open()) return;
+    if (touch_open()) logf_("no touchscreen: the session will only end by chord, key or timeout");
+    main_list.top = 0;
+    g_in_session = 1; g_sess_pressed = 0; g_close_key = 0;
+    logf_("session open");
+    while (page != PAGE_EXIT) {
+        struct pollfd pfd[2] = { { g_sock, POLLIN, 0 }, { g_tfd, POLLIN, 0 } };
+        int cw, timeout = 40, x, y, t, need = 0;
+        if (dirty) { draw_page(page); dirty = 0; last_touch = now_ms(); need = 1; }   /* idle counts from when the page is up */
+        /* repaint when the page changed, when hmi flipped buffers or drew over the picture
+         * (checked every 40 ms), and every 250 ms regardless */
+        if (fb_track()) need = 1;
+        if (!need && fb_overdrawn()) need = 1;
+        if (need || now_ms() - last_present >= 250) { present(); last_present = now_ms(); }
+        cw = chord_wait();
+        if (cw >= 0 && cw < timeout) timeout = cw;
+        poll(pfd, g_tfd >= 0 ? 2 : 1, timeout);
+        if (pfd[0].revents & POLLIN) keys_read();
+        if (chord_wait() == 0) { g_fired = 1; why = "chord"; break; }
+        if (g_close_key) { snprintf(whybuf, sizeof(whybuf), "function key %d", g_close_key); why = whybuf; break; }
+        t = (g_tfd >= 0 && (pfd[1].revents & POLLIN)) ? touch_poll(&x, &y) : 0;
+        if (t) last_touch = now_ms();
+        if (t & TOUCH_TAP) {
+            int next = handle_tap(page, x, y);
+            dirty = 1;
+            if (next != page) logf_("page %d -> %d", page, next);
+            page = next;
+        } else if (page == PAGE_VIEWER && (t & (TOUCH_MOVE | TOUCH_DRAGEND))) {
+            if (viewer_drag(t & TOUCH_DRAGEND)) dirty = 1;
+        }
+        if (page == PAGE_VIEWER && viewer_tick()) dirty = 1;
+        /* no idle exit while a picture is up: looking at it is not idling */
+        if (!(page == PAGE_VIEWER && g_v_ok) && now_ms() - last_touch > idle_s * 1000L) { why = "idle timeout"; break; }
+    }
+    g_in_session = 0;
+    viewer_free();
+    touch_close();
+    fb_close(1);
+    logf_("session closed (%s), screen restored, touchscreen released", why);
+}
+
+/* --dump DIR: render the pages to PPM files in DIR without a framebuffer or touchscreen.
+ * For looking at the layout on the build machine (compile natively, see the doc). */
+static int dump_pages(const char *dir) {
+    static const struct { int page; const char *name; } pages[] = {
+        { PAGE_MENU, "menu" }, { PAGE_REPORTS, "reports" }, { PAGE_TEXT, "text" },
+        { PAGE_CARD, "card" }, { PAGE_VIEWER, "viewer" } };
+    unsigned i;
+    W = 800; H = 480;
+    V.xres = W; V.yres = H; V.bits_per_pixel = 32;
+    g_cv = calloc((size_t)W * H, 3);
+    if (!g_cv) return 1;
+    run_report(0);
+    scan_images();
+    {   /* file browser pages: top level, a folder, a text file (HB_DUMP_TEXT) */
+        static const char *const fn[] = { "files_top", "files_dir", "files_text" };
+        const char *tf = getenv("HB_DUMP_TEXT");
+        for (i = 0; i < 3; i++) {
+            char path[256];
+            FILE *fp;
+            int pg = PAGE_FILES;
+            if (i == 0) { g_fpath[0] = 0; files_load(); }
+            if (i == 1) { strcpy(g_froot, SD_ROOT); strcpy(g_frootlabel, "SD"); strcpy(g_fpath, SD_ROOT "/homebrew/images"); files_load(); }
+            if (i == 2) { if (!tf) break; pg = files_open_text(tf, strrchr(tf, '/') ? strrchr(tf, '/') + 1 : tf, 0); }
+            draw_page(pg);
+            snprintf(path, sizeof(path), "%s/%s.ppm", dir, fn[i]);
+            fp = fopen(path, "wb");
+            if (!fp) { perror(path); return 1; }
+            fprintf(fp, "P6\n%d %d\n255\n", W, H);
+            fwrite(g_cv, 3, (size_t)W * H, fp);
+            fclose(fp);
+        }
+    }
+    for (i = 0; i < sizeof(pages) / sizeof(pages[0]) + 3; i++) {
+        static const char *const extra[] = { "viewer_zoom", "viewer_rotated", "viewer_plain" };
+        unsigned np = sizeof(pages) / sizeof(pages[0]);
+        char path[256];
+        FILE *fp;
+        if (i >= np && !g_v_ok) break;
+        if (i == np) { g_v_zi = 2; viewer_clamp(); g_v_viewdirty = 1; }                       /* 2x */
+        if (i == np + 1) { g_v_zi = 0; g_v_rot = (g_v_rot + 1) & 3; viewer_recentre(); g_v_viewdirty = 1; }
+        if (i == np + 2) g_v_ctl = 0;                                                        /* controls hidden */
+        draw_page(i < np ? pages[i].page : PAGE_VIEWER);
+        snprintf(path, sizeof(path), "%s/%s.ppm", dir, i < np ? pages[i].name : extra[i - np]);
+        fp = fopen(path, "wb");
+        if (!fp) { perror(path); return 1; }
+        fprintf(fp, "P6\n%d %d\n255\n", W, H);
+        fwrite(g_cv, 3, (size_t)W * H, fp);
+        fclose(fp);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    int idle_s = 60, once = 0, i;
+    const char *dump = NULL;
+    struct sockaddr_un sa;
+
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--keys") && i + 1 < argc) sscanf(argv[++i], "%d,%d", &g_key_a, &g_key_b);
+        else if (!strcmp(argv[i], "--hold") && i + 1 < argc) g_hold_ms = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--idle") && i + 1 < argc) idle_s = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--once")) once = 1;
+        else if (!strcmp(argv[i], "--no-memcheck")) g_no_memcheck = 1;
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
+        else if (!strcmp(argv[i], "--ctl-hide") && i + 1 < argc) g_ctl_hide_ms = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--close-keys") && i + 1 < argc) {
+            const char *q = argv[++i];
+            g_close_mask = 0;
+            while (*q) { int c = atoi(q); if (c > 0 && c < 32) g_close_mask |= 1u << c; while (*q && *q != ',') q++; if (*q) q++; }
+        }
+        else if (!strcmp(argv[i], "--no-overlay")) g_no_overlay = 1;
+        else if (!strcmp(argv[i], "--probe")) return probe_main();
+        else { fprintf(stderr, "usage: hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none] [--ctl-hide MS] [--no-overlay] [--once] [--no-memcheck] [--dump DIR] [--probe]\n"); return 2; }
+    }
+    for (i = 0; i < REPORT_N; i++) report_labels[i] = reports[i].label;
+    if (dump) return dump_pages(dump);
+    if (once) {
+        long end;
+        if (fb_open()) return 1;
+        draw_card();
+        for (end = now_ms() + 6000; now_ms() < end; usleep(200000)) present();
+        fb_close(1);
+        return 0;
+    }
+
+    g_sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    strcpy(sa.sun_path, HB_SOCK);
+    unlink(HB_SOCK);
+    if (g_sock < 0 || bind(g_sock, (struct sockaddr *)&sa, sizeof(sa))) {
+        logf_("bind %s: %s", HB_SOCK, strerror(errno));
+        return 1;
+    }
+    chmod(HB_SOCK, 0666);
+    logf_("listening, chord keys %d+%d held %d ms, idle exit %d s, close keys 0x%x, images: BMP%s",
+          g_key_a, g_key_b, g_hold_ms, idle_s, g_close_mask,
+#ifdef HB_HAVE_STB
+          " JPEG PNG"
+#else
+          " only"
+#endif
+          );
+
+    for (;;) {
+        struct pollfd pfd = { g_sock, POLLIN, 0 };
+        int n = poll(&pfd, 1, chord_wait());
+        if (n < 0 && errno != EINTR) { logf_("poll: %s", strerror(errno)); return 1; }
+        if (n > 0) keys_read();
+        if (chord_wait() == 0) {
+            g_fired = 1;
+            logf_("chord fired");
+            snprintf(g_why, sizeof(g_why), "keys %d+%d held %d ms", g_key_a, g_key_b, g_hold_ms);
+            session(idle_s);
+        }
+    }
+}

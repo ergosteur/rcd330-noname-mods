@@ -1,0 +1,12 @@
+{
+  "platform": "PQ",
+  "brand": "VW",
+  "can_speed": "HS",
+  "part_number": "6RD035187B ",
+  "vehicle_mqb": 56,
+  "speakers": 4,
+  "ops_mode": "8K",
+  "eng_mode": false,
+  "language": "en_US",
+  "coding_hex": "0E000440040013"
+}

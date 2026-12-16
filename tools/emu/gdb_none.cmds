@@ -1,0 +1,4 @@
+set architecture arm
+set pagination off
+target remote :1234
+continue
