@@ -62,7 +62,19 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 | Disk space | About 450 MB for the stock file and the output, plus about 420 MB if zig is fetched |
 | Network | Required only when building from a clone (downloads listed below) |
 
-Tested: the complete procedure, from the release zip and from a clone, on Kubuntu 26.04 (x86-64); the build from the release zip on macOS 27 (Apple silicon, Homebrew); the fetch scripts and the patcher on Fedora 45 (x86-64); the add-on builds on Debian 13 (ARM64). Building from a clone on macOS and any use under WSL are expected to work but have not been tested. Native Windows is not supported by the wizard or the build scripts. `tools/rcd330_patcher.py` alone uses only the Python standard library and runs on any platform for `--tuner`, `--media`, `--font` and `--rds-below`.
+### Tested hosts
+
+| Host | Full build from a clone | Build from the release zip | `patchelf` |
+|---|---|---|---|
+| Kubuntu 26.04, x86-64 | tested | tested | 0.18.0 |
+| Debian 13, x86-64 | not tested | tested | 0.18.0 |
+| Debian 13, ARM64 | add-on compilation only | tested | 0.18.0 |
+| Fedora 45, x86-64 | not tested | tested | 0.19.3 |
+| macOS 27, Apple silicon (Homebrew) | not tested | tested | 0.19.3 |
+
+A full build fetches the inputs, compiles the add-ons and runs the patcher. A build from the release zip runs the patcher on the add-ons shipped in the zip.
+
+WSL is expected to work and has not been tested. Native Windows is not supported by the wizard or the build scripts; `tools/rcd330_patcher.py` alone runs on any platform for `--tuner`, `--media`, `--font` and `--rds-below`.
 
 ### Tools
 
@@ -76,7 +88,7 @@ Tested: the complete procedure, from the release zip and from a clone, on Kubunt
 
 Package names: `patchelf` and `binutils` on Debian, Ubuntu and Fedora; `patchelf` in Homebrew.
 
-The builds tested on the unit were made with `patchelf` 0.18.0. Other versions (Homebrew currently installs 0.19.3) produce the same code and data in a different file layout for the two patched programs. A build made with 0.19.3 was booted in the emulator without problems but has not run on a unit. The patcher prints the version it used. The wizard reports missing tools and the install command for the detected package manager.
+The output depends on the `patchelf` version. With 0.18.0, all hosts produce byte-identical packages, and these are the builds tested on the unit. With 0.19.3, all hosts also agree with each other, but `opt/hmi` and `usr/bin/media_player` have a different file layout (same code and data) than with 0.18.0. A 0.19.3 build was booted in the emulator without problems and has not run on a unit. The patcher prints the version it used. The wizard reports missing tools and the install command for the detected package manager.
 
 ### Inputs
 

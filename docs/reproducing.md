@@ -130,6 +130,19 @@ still loading (a timing difference of that run; the launcher binary is identical
 builds). The 0.19.3 layout has not been on the unit. `rcd330_patcher.py` prints the
 `patchelf` version it used and a note when it is not 0.18.0 (`PATCHELF_TESTED`).
 
+**Release zip on further hosts (v0.1.1 downloaded from GitHub, all patches, AP 5.9.9.41).**
+Each on a clean system with only `patchelf` added:
+
+| Host | `patchelf` | Package SHA-256 |
+|---|---|---|
+| Debian 13 x86-64 (VM `debian-kde`, snapshot `clean-d13-kde`) | 0.18.0 | `2e4541bd…` (equal to the reference build) |
+| Debian 13 ARM64 (build host) | 0.18.0 | `2e4541bd…` |
+| Fedora 45 x86-64 (VM `fedora`, snapshot `clean-f45-kde`) | 0.19.3 | `2f3680ab…` |
+| macOS 27 Apple silicon (v0.1.0 zip) | 0.19.3 | `2f3680ab…` |
+
+So the package is a function of the `patchelf` version only: both 0.18.0 hosts match the
+reference, and the two 0.19.3 hosts match each other across Linux and macOS.
+
 **v0.1.1** (same day) carries the changes made after v0.1.0 was cut: the `patchelf`
 version note in the patcher, the corrected `QUICKSTART.txt`, the README changes. The
 built add-ons are unchanged (`extracted/prebuilt.json` is identical in both zips), and
