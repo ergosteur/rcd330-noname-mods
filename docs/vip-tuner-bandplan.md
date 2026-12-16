@@ -244,6 +244,16 @@ set-up. This agrees with the car result (NA band plan confirmed on hardware). Ru
 emulator got to the point where the tuner responds at all is in `docs/reproducing.md`
 ("Why real-VIP mode stalled").
 
+Repeated 2026-12-16 on the two builds of release v0.1.0, each with its own VIP image as
+packaged (not an image swapped in): 5.9.9.41 (`--tuner`) gave FM 87.7 - 107.9 MHz in
+0.2 MHz steps (102 channels) and AM 530 - 1710 kHz in 10 kHz steps (119 channels);
+5.9.9.42 (no `--tuner`, VIP image identical to stock) gave FM 87.0 - 108.0 MHz in 0.1 MHz
+steps (211 channels) and AM 531 - 1602 kHz in 9 kHz steps (120 channels). Runs
+`run_f_na_fm`, `run_f_na_am2`, `run_f_row_fm`, `run_f_row_am`; logs kept outside git in
+`test-media/screenshots/v0.1.0/`. The first AM attempt on 5.9.9.41 (`run_f_na_am`)
+logged nothing: in that boot the RADIO press went from band 1 to band 2 and never reached
+AM, so the sweep had nothing to record. The repeat switched normally.
+
 ## Reproduce
 
 ```sh

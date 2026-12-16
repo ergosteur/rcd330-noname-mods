@@ -93,6 +93,43 @@ wizard did no download and no build, and the package differed from 5.9.9.39 only
 version stamp, the two stripped libraries and `opt/licenses/NOTICE.txt` (which now names
 the mirror).
 
+### Release v0.1.0 builds, macOS, and the patchelf version (2026-12-16)
+
+Two firmware packages were built by the patcher from the published
+`rcd330-noname-mods-v0.1.0.zip` (downloaded back from the release, SHA-256
+`58df2e9e…`), with `patchelf` 0.18.0:
+
+| Build | Options | SHA-256 |
+|---|---|---|
+| 5.9.9.41, label `5533NA` | all patches | `2e4541bdc586868b…` |
+| 5.9.9.42, label `5533` | all patches except `--tuner` | `a7ee73b02cafdbb3…` |
+
+Copies with the zip and `SHA256SUMS` are in `builds/v0.1.0/` (outside git). These are the
+first builds with the stripped `libmedia_fixes.so` and `libhb_tap.so`. Emulator
+(`EMU_VIP=real`), each build: `ui_menu.sh` (45 of 46 screenshots equal to the 5.9.9.38
+reference; the one that differs is the logs page, which shows timestamps), `ui_albumart.sh`
+(15 of 15 equal to the 5.9.9.34 reference, 5 tiles written), and the FM and AM tuning
+laps (`docs/vip-tuner-bandplan.md`, section 8). No crash in any run. Screenshots and logs:
+`test-media/screenshots/v0.1.0/`. Not yet on the unit.
+
+**macOS.** The same zip on macOS 27.2.1 (Apple silicon, Homebrew Python 3.15.2): the
+wizard reported only `patchelf` missing (`brew install patchelf`), then built both
+variants with no download and no compile step. Over SSH `/opt/homebrew/bin` has to be put
+on `PATH` by hand; a Terminal window has it.
+
+**patchelf version.** Homebrew installs `patchelf` 0.19.3; the build host and the Kubuntu
+VM have 0.18.0. The packages built with 0.19.3 differ from the 0.18.0 ones in exactly two
+files, `opt/hmi` and `usr/bin/media_player` (each 8192 bytes smaller). The `DT_NEEDED`
+entries, the number of `LOAD` segments and the `.text`, `.rodata`, `.data`,
+`.init_array`, `.ARM.exidx`, `.plt` and `.got` contents are the same; the two versions
+place the rewritten dynamic section and string table differently. The 0.19.3 build of
+5.9.9.41 was booted in the emulator: album art 15 of 15 screenshots equal, launcher 43 of
+46 equal with no crash and all five sessions opened and closed as in the 0.18.0 run. The
+three that differ are the logs page and two viewer shots taken while the picture was
+still loading (a timing difference of that run; the launcher binary is identical in both
+builds). The 0.19.3 layout has not been on the unit. `rcd330_patcher.py` prints the
+`patchelf` version it used and a note when it is not 0.18.0 (`PATCHELF_TESTED`).
+
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh

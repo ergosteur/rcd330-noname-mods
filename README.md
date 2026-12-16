@@ -9,7 +9,7 @@ The repository contains a patcher script and the source of the components it add
 | Option | Effect |
 |---|---|
 | `--media --ffmpeg-media` | FLAC, ALAC, M4A/AAC, OGG and WAV playback from SD and USB |
-| `--tuner` | North American radio bands (AM 530-1710 kHz in 10 kHz steps, FM 87.7-107.9 MHz) |
+| `--tuner` | North American radio band plan: FM 87.7-107.9 MHz in 0.2 MHz steps, AM 530-1710 kHz in 10 kHz steps (details below) |
 | `--font` | Korean and other CJK text in track tags (requires the Korea font patch package) |
 | `--rds-below` | RDS station name on a separate line below the frequency |
 | `--album-art` | Cover art on the media page, from the file or from a `folder.jpg` / `cover.jpg` next to it |
@@ -19,6 +19,23 @@ The repository contains a patcher script and the source of the components it add
 ![album art](docs/img/album-art.jpg)
 
 ![launcher](docs/img/homebrew-launcher.jpg)
+
+### North American band plan (`--tuner`)
+
+The band plan is a table inside the radio controller image (`vipImage.bin`), selected by a region index. The patch forces the index to the North American entry and recomputes the two checksums of the image. No other part of the image is changed. Without `--tuner` the image is left byte-identical to stock.
+
+| | Stock | With `--tuner` |
+|---|---|---|
+| FM range | 87.0 - 108.0 MHz | 87.7 - 107.9 MHz |
+| FM step | 0.1 MHz | 0.2 MHz (odd tenths: 87.7, 87.9, ... 107.9) |
+| FM channels | 211 | 102 |
+| AM range | 531 - 1602 kHz | 530 - 1710 kHz |
+| AM step | 9 kHz | 10 kHz |
+| AM channels | 120 | 119 |
+
+The values were measured in the emulator, which runs the real controller image, by turning the tuning knob one full lap round each band and logging every frequency reported. Both builds of release v0.1.0 were measured this way: 5.9.9.41 (with `--tuner`) and 5.9.9.42 (without). The North American plan was also confirmed on the unit with earlier builds. Details are in [docs/vip-tuner-bandplan.md](docs/vip-tuner-bandplan.md).
+
+The patch is intended for a vehicle used in North America. In other regions the stock plan is the correct one and `--tuner` is to be omitted.
 
 ## Status
 
@@ -38,12 +55,12 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 
 | Item | Requirement |
 |---|---|
-| Operating system | Linux, x86-64 or ARM64. The fetch and build scripts are bash scripts. |
+| Operating system | Linux (x86-64 or ARM64) or macOS. The fetch and build scripts are bash scripts. |
 | Python | 3.8 or later, standard library only |
 | Disk space | About 450 MB for the stock file and the output, plus about 420 MB if zig is fetched |
 | Network | Required only when building from a clone (downloads listed below) |
 
-Tested: the complete procedure, from the release zip and from a clone, on Kubuntu 26.04 (x86-64); the fetch scripts and the patcher on Fedora 45 (x86-64); the add-on builds on Debian 13 (ARM64). macOS and WSL are expected to work and have pinned zig downloads, but have not been tested. Native Windows is not supported by the wizard or the build scripts. `tools/rcd330_patcher.py` alone uses only the Python standard library and runs on any platform for `--tuner`, `--media`, `--font` and `--rds-below`.
+Tested: the complete procedure, from the release zip and from a clone, on Kubuntu 26.04 (x86-64); the build from the release zip on macOS 27 (Apple silicon, Homebrew); the fetch scripts and the patcher on Fedora 45 (x86-64); the add-on builds on Debian 13 (ARM64). Building from a clone on macOS and any use under WSL are expected to work but have not been tested. Native Windows is not supported by the wizard or the build scripts. `tools/rcd330_patcher.py` alone uses only the Python standard library and runs on any platform for `--tuner`, `--media`, `--font` and `--rds-below`.
 
 ### Tools
 
@@ -55,7 +72,9 @@ Tested: the complete procedure, from the release zip and from a clone, on Kubunt
 | `ar` (binutils) | not needed | required | unpacking the Debian packages |
 | `zig` 0.17.1 | not needed | required | building the add-ons; fetched by `tools/fetch_zig.sh` or the wizard if absent |
 
-Package names: `patchelf` and `binutils` on Debian, Ubuntu and Fedora. The wizard reports missing tools and the install command for the detected package manager.
+Package names: `patchelf` and `binutils` on Debian, Ubuntu and Fedora; `patchelf` in Homebrew.
+
+The builds tested on the unit were made with `patchelf` 0.18.0. Other versions (Homebrew currently installs 0.19.3) produce the same code and data in a different file layout for the two patched programs. A build made with 0.19.3 was booted in the emulator without problems but has not run on a unit. The patcher prints the version it used. The wizard reports missing tools and the install command for the detected package manager.
 
 ### Inputs
 

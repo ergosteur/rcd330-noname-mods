@@ -409,12 +409,39 @@ def patch_launch_sh(text, force, debug_logs=True):
                         LAUNCH_SH_ENV + (USB_LOG_COPY_LOOP if debug_logs else ""))
 
 
+# patchelf lays the rewritten file out differently from version to version, so the
+# patched opt/hmi and usr/bin/media_player are only byte-identical to the builds tested
+# on the unit when this version is used. Code and data sections are the same either
+# way (docs/reproducing.md, "patchelf version").
+PATCHELF_TESTED = "0.18.0"
+_patchelf_noted = False
+
+
+def _note_patchelf_version(exe):
+    global _patchelf_noted
+    if _patchelf_noted:
+        return
+    _patchelf_noted = True
+    try:
+        ver = subprocess.run([exe, "--version"], capture_output=True, text=True,
+                             timeout=20).stdout.strip().split()[-1]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        ver = "unknown"
+    if ver == PATCHELF_TESTED:
+        print("  patchelf %s (the version the tested builds were made with)" % ver)
+    else:
+        print("  NOTE: patchelf %s; the builds tested on the unit were made with %s. "
+              "The patched programs will have the same code but a different file layout "
+              "than those builds." % (ver, PATCHELF_TESTED))
+
+
 def _patchelf(args, label):
     """Run patchelf locally if available, else fall back to the build-host
     SSH host (see project memory -- that's where this project's ARM cross toolchain
     and patchelf live; this workstation doesn't have patchelf installed)."""
     local = shutil.which("patchelf")
     if local:
+        _note_patchelf_version(local)
         subprocess.run([local] + args, check=True)
         return
     remote_tmp = "/tmp/rcd330_patchelf_" + os.path.basename(args[-1])

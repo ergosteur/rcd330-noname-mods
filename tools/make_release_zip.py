@@ -42,7 +42,7 @@ Flashing firmware can brick the head unit. Keep your stock file so you can
 flash it back. You do this at your own risk.
 
 What you need
-  - Linux (macOS and WSL on Windows should work but are untested)
+  - Linux or macOS (WSL on Windows should work but is untested)
   - Python 3.8 or newer
   - patchelf      (Debian/Ubuntu: sudo apt install patchelf
                    Fedora: sudo dnf install patchelf, macOS: brew install patchelf)
