@@ -269,6 +269,13 @@ git clone --recurse-submodules https://github.com/ergosteur/rcd330-fw ~/github/r
 cd ~/github/rcd330-fw && ./tools/build_qemu.sh --arm-only
 ```
 
+- It has to be the fork, not upstream `dmaniaa/rcd330-fw`: `tools/emu/capture.sh` calls the
+  fork's `tools/emu_overlay.sh` on every run, and the fork carries the `hal_gpio_shim` fix
+  for the `opt/pss` crash (upstream pull request 3, open on 2026-12-16). The fork is not
+  vendored or added as a submodule here (decided 2026-12-16: this page is the reference).
+  All emulator results up to release v0.1.1 were produced on fork commit `27eb163`
+  (`git checkout 27eb163` to reproduce them exactly); `RCD330_FW` points the scripts at a
+  checkout elsewhere.
 - Prerequisites for the QEMU build are in that repo's README ("Prerequisites").
 - Only `qemu-system-arm` is needed by the harness here; the RH850 co-emulator
   and the Qt GUI (used by that repo's own `run_rcd330.sh`) are not.
