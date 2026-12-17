@@ -166,6 +166,7 @@ The output file is copied to a FAT32 USB stick with its name unchanged and insta
 | `tools/homebrew/` | launcher, key tap, environment dump |
 | `tools/emu/` | scripts for testing in the rcd330-fw emulator (fork, see Credits) |
 | `docs/` | description of each mechanism, with addresses and test results |
+| `docs/firmware-reports/` | one report per firmware release: contents, differences from neighbouring releases, published claims checked. Index: [docs/firmware-reports/README.md](docs/firmware-reports/README.md) |
 
 ## Credits
 
