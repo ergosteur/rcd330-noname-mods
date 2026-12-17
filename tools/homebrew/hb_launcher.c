@@ -2,6 +2,7 @@
  *
  *   hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none]
  *               [--ctl-hide MS] [--once] [--no-memcheck] [--dump DIR] [--probe]
+ *   hb_launcher --annexb FILE.mp4      (H.264 track as a byte stream to stdout, hb_mp4.h)
  *
  * A separate process (static, not registered with pwr_agent, so it is not health
  * monitored). It listens on the unix datagram socket /tmp/hb_keys.sock for the key
@@ -80,6 +81,7 @@
 
 #include "hb_ui.h"
 #include "hb_probe.h"
+#include "hb_mp4.h"
 
 /* ================= images ================= */
 
@@ -1433,7 +1435,14 @@ static int media_run(int variant) {
     /* By container. MP4/MOV: qtdemux, which hands H.264 over in the MP4 layout (length
      * prefixed, "avc"). AVI: the stock avidemux, where H.264 is in the byte-stream layout
      * (start codes), as the decoder gets it from the stock software; sound there is MP3.
-     * .h264/.264: a raw byte stream straight into the decoder, no sound. */
+     * .h264/.264: a raw byte stream straight into the decoder, no sound.
+     *
+     * On the unit (builds 5.9.9.43 and 44) the hardware decoder plays the byte-stream
+     * layout and MPEG-4 and MJPEG from MP4/MOV, and fails on H.264 in the MP4 layout. So
+     * for H.264 in MP4/MOV the hardware variants get the video from this program itself
+     * (hb_mp4.h: `hb_launcher --annexb FILE | gst-launch fdsrc ! ...`), and qtdemux only
+     * supplies the sound, in a second branch of the same pipeline. The byte stream has no
+     * timestamps: the picture is paced by the track's frame rate, given in the caps. */
     int is_avi = has_ext(g_mv_path, ".avi"), is_raw = has_ext(g_mv_path, ".h264") || has_ext(g_mv_path, ".264");
     char VDEC[200], ADEC[200];
     static char irq0[400], irq1[400], kmsg[3000], speed[200];
@@ -1445,6 +1454,9 @@ static int media_run(int variant) {
     char pipe_[700], cmd[1500], logp[64], tonep[64], hdr[3200], *raw;
     int plane = (variant == MV_BOTH_FG || variant == MV_VIDEO_FG || variant == MV_SW_FG) ? 17 : variant == MV_BOTH_BG ? 16 : 0;
     int with_sound = !is_raw && variant != MV_VIDEO_FG;
+    int feed = 0;                 /* H.264 from MP4 through --annexb */
+    struct mp4_avc mp4;
+    char mp4why[160] = "", self[256] = "/opt/hb_launcher";
     int status = 0, stopping = 0, done = 0, hl;
     long t0, t_stop = 0, last_draw = 0, ms;
     size_t len = 0, cap = TEXT_MAX;
@@ -1468,6 +1480,17 @@ static int media_run(int variant) {
         if (is_raw) snprintf(VDEC, sizeof(VDEC), "filesrc location=\"$HB_F\" ! \"video/x-h264,width=854,height=480,framerate=(fraction)25/1\" ! ");
         else snprintf(VDEC, sizeof(VDEC), "filesrc location=\"$HB_F\" ! %s name=d d.video_00 ! queue ! ", is_avi ? "avidemux" : "qtdemux");
         snprintf(ADEC, sizeof(ADEC), "d.audio_00 ! queue ! %s ! audioconvert ! audioresample ! alsasink device=$HB_ADEV", is_avi ? "ffdec_mp3" : "ffdec_aac");
+        memset(&mp4, 0, sizeof(mp4));
+        if (!is_avi && !is_raw && variant != MV_SW_FG && variant != MV_DEC_SW && variant != MV_AUDIO &&
+            mp4_probe(g_mv_path, &mp4, mp4why, sizeof(mp4why))) {
+            ssize_t sl = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            if (sl > 0) self[sl] = 0; else snprintf(self, sizeof(self), "/opt/hb_launcher");
+            feed = 1;
+            if (strcmp(mp4.sound, "mp4a")) with_sound = 0;        /* no sound track, or not AAC */
+            snprintf(VDEC, sizeof(VDEC), "fdsrc ! \"video/x-h264,width=%d,height=%d,framerate=(fraction)%u/%u\" ! ",
+                     mp4.width, mp4.height, mp4.fps_n, mp4.fps_d);
+            snprintf(ADEC, sizeof(ADEC), "filesrc location=\"$HB_F\" ! qtdemux name=d d.audio_00 ! queue ! ffdec_aac ! audioconvert ! audioresample ! alsasink device=$HB_ADEV");
+        }
         if (plane) {
             snprintf(pipe_, sizeof(pipe_), "%s%s ! mfw_v4lsink device=/dev/video%d%s%s", VDEC, variant == MV_SW_FG ? "ffdec_h264" : "vpudec", plane,
                      with_sound ? " " : "", with_sound ? ADEC : "");
@@ -1480,6 +1503,7 @@ static int media_run(int variant) {
         }
     }
     setenv("HB_F", g_mv_path, 1);
+    setenv("HB_SELF", self, 1);
     {   /* Sound device. The ALSA "default" of this unit leads to hw:1,1 (the MirrorLink
          * stream); the stock player is started with "hw:0,2" and opens plughw:0,2, so that
          * is used here. The first line of a file homebrew/audio_device on a drive
@@ -1519,6 +1543,7 @@ static int media_run(int variant) {
     }
     if (variant == MV_TONE_ALL) snprintf(cmd, sizeof(cmd), "%s", pipe_);
     else if (tone && variant != MV_TONE) snprintf(cmd, sizeof(cmd), "exec %s", pipe_);
+    else if (feed) snprintf(cmd, sizeof(cmd), "%s \"$HB_SELF\" --annexb \"$HB_F\" | $G -v %s", MEDIA_ENV, pipe_);
     else snprintf(cmd, sizeof(cmd), "%s exec $G -v %s", MEDIA_ENV, pipe_);
 
     /* the screen during the run */
@@ -1577,6 +1602,11 @@ static int media_run(int variant) {
             if (g_fbfd >= 0) present();
         }
     }
+    if (pid > 0) {                /* a pipe leaves two programs behind the shell: wait until the whole group is gone */
+        long w0 = now_ms();
+        while (kill(-pid, 0) == 0 && now_ms() - w0 < 5000) usleep(50 * 1000);
+        if (kill(-pid, 0) == 0) { kill(-pid, SIGKILL); usleep(200 * 1000); }
+    }
     ms = now_ms() - t0;
     if (plane) overlay_resume();
     media_capture("grep -i 'vpu\\|ipu' /proc/interrupts 2>&1", irq1, sizeof(irq1));
@@ -1618,6 +1648,12 @@ static int media_run(int variant) {
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Sound device ($HB_ADEV): %s\n", g_mv_adev);
     if (!tone) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Decoder and display interrupts before:\n%sand after:\n%s", irq0, irq1);
     if (plane) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Video output: /dev/video%d (%s)\n", plane, plane == 17 ? "overlay plane, fb1 left on top" : "main plane, fb1 blanked");
+    if (feed) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "H.264 from MP4, converted to a byte stream by the launcher: %dx%d, %u/%u frames per second, %u samples, "
+                             "%u-byte lengths, sound track '%s'%s\nVideo source: \"$HB_SELF\" --annexb \"$HB_F\" | (the pipeline, reading it with fdsrc)\n",
+                             mp4.width, mp4.height, mp4.fps_n, mp4.fps_d, mp4.nsamples, mp4.nal_len, mp4.sound[0] ? mp4.sound : "none",
+                             (mp4.sound[0] && strcmp(mp4.sound, "mp4a")) ? " (not AAC: played without sound)" : "");
+    else if (!tone && !is_avi && !is_raw && mp4why[0]) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Not converted (%s): video straight from qtdemux\n", mp4why);
+    if (feed) mp4_free(&mp4);
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "%s: %s\n\n--- output ---\n", (tone && variant != MV_TONE) ? "Command" : "Pipeline", pipe_);
     logf_("media: %s: %s, %ld ms, status 0x%x", label, how, ms, status);
 
@@ -1780,6 +1816,15 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(argv[i], "--no-overlay")) g_no_overlay = 1;
         else if (!strcmp(argv[i], "--probe")) return probe_main();
+        else if (!strcmp(argv[i], "--annexb") && i + 1 < argc) {      /* used by the media test, through a pipe */
+            struct mp4_avc m;
+            char why[160];
+            long n;
+            if (!mp4_probe(argv[i + 1], &m, why, sizeof(why))) { fprintf(stderr, "annexb: %s: %s\n", argv[i + 1], why); return 2; }
+            n = mp4_feed(argv[i + 1], &m, 1);
+            fprintf(stderr, "annexb: %ld of %u samples written\n", n, m.nsamples);
+            return n < 0;
+        }
         else { fprintf(stderr, "usage: hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none] [--ctl-hide MS] [--no-overlay] [--once] [--no-memcheck] [--dump DIR] [--probe]\n"); return 2; }
     }
     for (i = 0; i < REPORT_N; i++) report_labels[i] = reports[i].label;

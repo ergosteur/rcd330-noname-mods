@@ -19,7 +19,7 @@ LFLAGS="-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=soft -O2 -g0 -sta
 mkdir -p "$OUTDIR"
 rm -f "$OUTDIR/hb_font.h"          # left by an older build that baked the unit's font in
 
-SRCS=("$HERE/hb_tap.c" "$HERE/hb_launcher.c" "$HERE/hb_ui.h" "$HERE/hb_probe.h" "$HERE/hb_fallback_font.h")
+SRCS=("$HERE/hb_tap.c" "$HERE/hb_launcher.c" "$HERE/hb_ui.h" "$HERE/hb_probe.h" "$HERE/hb_mp4.h" "$HERE/hb_fallback_font.h")
 if [[ -f "$HERE/stb_image.h" ]]; then LFLAGS="$LFLAGS -DHB_HAVE_STB"; SRCS+=("$HERE/stb_image.h"); else echo "note: no stb_image.h, the image viewer will only read BMP"; fi
 if [[ -f "$HERE/stb_truetype.h" ]]; then LFLAGS="$LFLAGS -DHB_HAVE_STBTT"; SRCS+=("$HERE/stb_truetype.h"); else echo "note: no stb_truetype.h, text will use the built-in fallback font"; fi
 
@@ -30,7 +30,7 @@ if [[ "${1:-}" == "--ssh" ]]; then
     scp -q "${SRCS[@]}" "$HOST:$RDIR/"
     ssh "$HOST" "cd $RDIR && $RZIG cc $TAPFLAGS -o libhb_tap.so hb_tap.c -ldl && $RZIG cc $LFLAGS -o hb_launcher -lm hb_launcher.c"
     scp -q "$HOST:$RDIR/libhb_tap.so" "$HOST:$RDIR/hb_launcher" "$OUTDIR/"
-    ssh "$HOST" "cd $RDIR && rm -f hb_tap.c hb_launcher.c hb_ui.h hb_probe.h hb_fallback_font.h stb_image.h stb_truetype.h libhb_tap.so hb_launcher && cd / && rmdir $RDIR"
+    ssh "$HOST" "cd $RDIR && rm -f hb_tap.c hb_launcher.c hb_ui.h hb_probe.h hb_mp4.h hb_fallback_font.h stb_image.h stb_truetype.h libhb_tap.so hb_launcher && cd / && rmdir $RDIR"
 else
     # a zig fetched by tools/fetch_zig.sh is used unless $ZIG says otherwise
     if [[ -z "${ZIG:-}" && -x "$ROOT/extracted/zig/zig" ]]; then ZIG="$ROOT/extracted/zig/zig"; fi

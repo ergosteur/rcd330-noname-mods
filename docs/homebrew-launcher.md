@@ -701,6 +701,109 @@ Test files (outside git, `test-media/video/`): byte-stream repackagings
 `*_annexb.avi` and `*.h264` of three of the MP4 files (same video data), and H.264 + AAC in MP4, 360p to 1080p,
 130 kbit/s to 12 Mbit/s, Baseline, Main and High profile, 23.976, 25 and 30 fps.
 
+### Second run of the media test on the unit (build 5.9.9.44, 2026-12-16)
+
+Source: seven new reports `media_av_overlay_005` to `011` (outside git,
+`test-media/unit-reports/2026-12-16_5.9.9.44/`). All are "Video and sound, overlay
+plane" started by tapping the file; every run ended by itself with exit code 0.
+
+| File | Route | Decoder input | Frames rendered | Rate | IRQ counted |
+|---|---|---|---|---|---|
+| `diag_mjpeg_360p.mov` | `qtdemux` | `image/jpeg` 640x360 | 999 | 24.97 fps | `VPU_JPG_IRQ` +1000 |
+| `diag_mpeg4_480p.mp4` | `qtdemux` | `video/mpeg` v4 with `codec_data` | 1000 | 24.99 fps | `VPU_CODEC_IRQ` +1003 |
+| `hi_480p_2M.h264` (High, 744x480) | raw file | byte stream | 1436 | 24.97 fps | +1666 |
+| `hi_480p_2M_annexb.avi` | `avidemux` | byte stream, `codec_data` with start codes | 1439 | 23.97 fps | +1445 |
+| `short_Jhj_480p.h264` (Main, 854x480), twice | raw file | byte stream | 1015 | 25.00 fps | +1020 |
+| `short_Jhj_480p_annexb.avi` | `avidemux` | byte stream | 147 | 4.3 fps | +1020 |
+
+Confirmed by these logs:
+
+- **The hardware decoder works**: H.264 Main and High profile, MPEG-4 and MJPEG, at the
+  file's frame rate, with `mfw_v4lsink` on `/dev/video17` reporting every frame rendered
+  ("Total rendered", "render fps") and the IPU interrupt (`imx-ipuv3`, line 38) counting
+  about two per frame. Sound and picture run in one pipeline on the sound sink's clock
+  (`New clock: GstAudioSinkClock`). Decoder output is NV12 (I420 for MJPEG), width padded
+  to a multiple of 16 with `crop-right`.
+- **The failure of build 5.9.9.43 is the H.264 layout, not the decoder** (hypothesis (a)
+  of the first run). The same streams that fail from `qtdemux`
+  (`stream-format=avc`, `codec_data=014d40…`, i.e. length-prefixed NAL units and an
+  `avcC` record) decode from a raw file and from AVI (start codes). `VPU_CODEC_IRQ` was
+  0 before the first working run: the earlier failures never got as far as a decode.
+- MPEG-4 from the same `qtdemux` works, so the demuxer and the queue are not at fault.
+- `short_Jhj_480p_annexb.avi` decoded completely (interrupts +1020) but showed 147
+  frames: from 7.7 s on `basesink` dropped the rest as late ("A lot of buffers are being
+  dropped"). Known about the file: it was written with a rate of 600 per second (the AVI
+  holds 20320 index entries for 1016 frames, one frame followed by 19 empty entries;
+  `avidemux` reports `framerate=600/1`). Hypothesis, not tested: `vpudec` recomputes
+  timestamps for reordered frames with the caps frame rate as its step, which goes
+  wrong at 1/600 s. Against it: `hi_480p_2M_annexb.avi` has the same rate (36011 entries
+  for 1439 frames) and B-frames and played at 23.97 fps. The fault lies between decoder
+  output and display (decoded 1020, shown 147), not in the decoder. The AVI files would
+  need remaking with the real frame rate to separate file from player.
+- Harmless in every run: `mfw_gst_v4l2_display_init: Wrong display width/height
+  information`, `alsa-reset: pcm prepare error: Device or resource busy` at the end,
+  `ERROR: v4l2 capture: slave not found!` in the kernel log (the camera driver),
+  one `ffdec_mp3 … Header missing` at the start of an AVI.
+
+Not established by the logs: what was visible on the screen (position, scaling, whether
+the picture was complete), and how the sound was. No H.264 MP4 was run on this build,
+and neither the software-decode variant nor the decode-speed entries.
+
+### Build 5.9.9.45: H.264 from MP4 converted by the launcher
+
+The unit has nothing that converts the MP4 layout to a byte stream: no `h264parse`
+(`/usr/lib/gstreamer-0.10` and `/opt/gstplugins` listed from the unit dump), and
+Freescale's own MP4 demuxer `aiurdemux` does not work in this firmware
+(`docs/m4a-aac-ogg-decode-fix.md`). The launcher therefore converts
+(`tools/homebrew/hb_mp4.h`):
+
+- `mp4_probe()` reads `moov` and takes the first video track whose sample description
+  is `avc1` or `avc3`: size, time scale and the most common sample duration (frame
+  rate as a fraction), `avcC` (NAL length size, SPS, PPS), `stsz`, `stsc`,
+  `stco`/`co64`; and the format of the first sound track.
+- `mp4_feed()` writes SPS and PPS with start codes, then every sample in file (decode)
+  order with each length prefix replaced by a start code.
+- `hb_launcher --annexb FILE` writes that stream to stdout. The media test runs
+  `"$HB_SELF" --annexb "$HB_F" | gst-launch -v fdsrc ! "video/x-h264,width=W,height=H,framerate=(fraction)N/D" ! vpudec ! mfw_v4lsink device=/dev/video17  filesrc location="$HB_F" ! qtdemux name=d d.audio_00 ! queue ! ffdec_aac ! audioconvert ! audioresample ! alsasink device=$HB_ADEV`:
+  the video and the sound are two branches of one pipeline, `qtdemux`'s video pad stays
+  unlinked (as in "Sound only", which works on the unit).
+- Used for MP4/MOV with an H.264 track in the hardware variants (overlay plane, video
+  only, main plane, decode speed hardware). Other codecs in MP4/MOV keep the `qtdemux`
+  route (it works for MPEG-4 and MJPEG), the software variants keep `qtdemux !
+  ffdec_h264`. A sound track that is not `mp4a` is left out. The report says which route
+  was taken and why.
+- Limits: the byte stream carries no timestamps, so the picture is paced by the frame
+  rate in the caps and lip sync relies on a constant frame rate (edit lists and
+  variable frame rates are ignored); no seeking; fragmented MP4 (no sample tables in
+  `moov`) is refused and falls back to `qtdemux`.
+- After a run the launcher waits until the whole process group has ended (the shell,
+  the converter and `gst-launch`) before it takes the overlay plane back.
+
+Host check (`cc` build of `hb_mp4.h` against `ffmpeg`): for `short_Jhj_480p.mp4`,
+`test_480p.mp4`, `hi_480p_2M.mp4` and `hi_1080p_8M.mp4` the converted stream decodes to
+exactly the frames of the MP4 (MD5 of the raw decoded video equal, frame for frame);
+`diag_mpeg4_480p.mp4` and `diag_mjpeg_360p.mov` are refused with the codec named.
+
+Emulator (`tools/emu/ui_media_feed.sh`, run `feed2`, new launcher on the 5.9.9.44
+package; no hardware decoder there, so the stream goes into `ffdec_h264`):
+
+- `hb_launcher --annexb short.mp4 | gst-launch fdsrc ! "video/x-h264,…,framerate=30/1" !
+  ffdec_h264 ! fakesink`: 1016 of 1016 samples written, 1015 frames out, EOS, exit 0.
+  The last frame is not delivered: a byte stream has no end marker for the final
+  picture, and nothing follows it.
+- The same with `filesrc ! qtdemux name=d d.audio_00 ! queue ! ffdec_aac ! audioconvert !
+  fakesink` as a second branch: both branches deliver (video 1018 and sound 1379
+  `fakesink` lines), EOS, exit 0. The unlinked video pad of `qtdemux` does no harm.
+- A tapped file in the launcher: the report shows the conversion line and the pipeline
+  above, fails at `VPU_DecGetVersionInfo` as every hardware route does in the emulator,
+  no `gst-launch` or converter process is left, the overlay plane and the session are
+  restored.
+
+Build `…+Art+HB_5.9.9.45.tar`: differs from 5.9.9.44 only in `opt/hb_launcher` and
+`opt/stdplus.ini`; sha256 `72b32427…`, launcher `52f70fce…`. **Not yet on the unit**:
+whether `vpudec` takes the stream from `fdsrc` as it does from `filesrc`, and whether
+picture and sound stay in step, are open.
+
 ## Not verified / open
 
 - Everything on the unit: key values and codes, whether `/dev/fb0` writes are visible

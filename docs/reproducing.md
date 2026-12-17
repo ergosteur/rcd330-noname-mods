@@ -158,7 +158,7 @@ unchanged (`prebuilt.json` identical to v0.1.1); 5.9.9.41 rebuilt from this zip 
 **5.9.9.43** (2026-12-16): 5.9.9.41 plus the launcher's media test
 (`docs/homebrew-launcher.md`, "Media test"); emulator scenario
 `tools/emu/ui_media.sh` with a card made by
-`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. 5.9.9.44 adds AVI and raw H.264 routes, a software-decode variant and counters to that test (first unit run of 5.9.9.43: sound works, the hardware decoder fails on H.264 from MP4). The stripped libraries are confirmed on the unit with 5.9.9.43. Next AP version: 5.9.9.45.
+`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. 5.9.9.44 adds AVI and raw H.264 routes, a software-decode variant and counters to that test (first unit run of 5.9.9.43: sound works, the hardware decoder fails on H.264 from MP4). The stripped libraries are confirmed on the unit with 5.9.9.43. Unit run of 5.9.9.44: the hardware decoder plays H.264 from raw files and AVI and MPEG-4/MJPEG from MP4/MOV. 5.9.9.45 converts H.264 from MP4 to a byte stream in the launcher (`tools/homebrew/hb_mp4.h`, a new source file of the launcher, built by `tools/homebrew/build.sh`; emulator scenario `tools/emu/ui_media_feed.sh` with the same SD image). Next AP version: 5.9.9.46.
 
 **Unit state on 2026-12-16 (full dump with upstream's dumper package).** The unit runs
 5.9.9.38, not 5.9.9.39/40 as assumed above; all files of that build match by hash. The

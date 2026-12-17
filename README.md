@@ -45,7 +45,7 @@ Confirmed on the unit: the media formats, the band plan, the font, the RDS line,
 
 The two libraries that are stripped of debug data since release v0.1.0 are confirmed on the unit as well (build 5.9.9.43).
 
-In development, not part of a release: a media test in the launcher, as groundwork for a video player. On the unit, sound from the launcher's own pipeline works; the hardware video decoder does not yet accept H.264 from MP4 files (`docs/homebrew-launcher.md`, "Media test").
+In development, not part of a release: a media test in the launcher, as groundwork for a video player. On the unit (build 5.9.9.44) the hardware decoder plays H.264 (Main and High profile, 480p) from raw byte-stream files and AVI, and MPEG-4 and MJPEG from MP4/MOV, at the full frame rate with sound, according to the pipeline logs; what the screen showed is not yet recorded. H.264 inside MP4 is refused by the decoder in its MP4 layout, so the launcher converts it to a byte stream itself (`tools/homebrew/hb_mp4.h`); that route is checked on a PC and in the emulator, not yet on the unit (`docs/homebrew-launcher.md`, "Media test").
 
 Each document in `docs/` states what was confirmed on hardware, what ran only in the emulator, and what remains a hypothesis.
 
