@@ -473,6 +473,46 @@ static void overlay_present(void) {
     }
 }
 
+/* Hand fb1 to another program for a while (the video sink of the media test, which draws
+ * through /dev/video17 = "DISP3 FG" and sets the plane's format itself), and take it back.
+ * release 0: fb1 stays the opaque top plane, so what the other program draws is on top.
+ * release 1: fb1 is blanked and fb0 is on top again with hmi's own alpha setting (for a
+ * program that draws through /dev/video16 = "DISP3 BG"). The file descriptor stays open
+ * so the signal handler can still give the screen back. */
+static void overlay_pause(int release) {
+    if (g_ofd < 0) return;
+    if (g_omap) { munmap(g_omap, g_omaplen); g_omap = NULL; }
+    if (release) overlay_release();
+    logf_("overlay: paused (%s)", release ? "fb1 blanked, fb0 on top" : "fb1 left on top for the video sink");
+}
+
+static void overlay_resume(void) {
+    struct hb_fb_pos pos = { 0, 0 };
+    if (g_ofd < 0) return;
+    OV.xres = OV.xres_virtual = W; OV.yres = OV.yres_virtual = H;
+    OV.xoffset = OV.yoffset = 0;
+    OV.bits_per_pixel = 32;
+    OV.nonstd = 0;
+    OV.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+    if (ioctl(g_ofd, FBIOPUT_VSCREENINFO, &OV) || ioctl(g_ofd, FBIOGET_VSCREENINFO, &OV) || ioctl(g_ofd, FBIOGET_FSCREENINFO, &OF)) {
+        logf_("overlay: resume, set %dx%d 32 bpp: %s", W, H, strerror(errno)); goto fail;
+    }
+    g_o_bpp = (OV.bits_per_pixel + 7) / 8;
+    g_omaplen = OF.smem_len ? OF.smem_len : (size_t)OF.line_length * OV.yres_virtual;
+    if ((int)OV.xres != W || (int)OV.yres != H || g_o_bpp < 2 || g_o_bpp > 4 || (size_t)OF.line_length * H > g_omaplen) {
+        logf_("overlay: resume, got %ux%u %u bpp, not usable", OV.xres, OV.yres, OV.bits_per_pixel); goto fail;
+    }
+    g_omap = mmap(NULL, g_omaplen, PROT_READ | PROT_WRITE, MAP_SHARED, g_ofd, 0);
+    if (g_omap == MAP_FAILED) { g_omap = NULL; logf_("overlay: resume, mmap: %s", strerror(errno)); goto fail; }
+    if (ioctl(g_ofd, HB_MXCFB_SET_OVERLAY_POS, &pos)) logf_("overlay: resume, position: %s", strerror(errno));
+    g_o_on = 0;                       /* the next overlay_present() sets the alpha and unblanks again */
+    logf_("overlay: resumed, %ux%u %u bpp line %u", OV.xres, OV.yres, OV.bits_per_pixel, OF.line_length);
+    return;
+fail:                                 /* keep the session on fb0 alone */
+    g_o_on = 1;
+    overlay_release();
+}
+
 /* hmi keeps drawing while a session is open. On the unit it can also page-flip
  * (launch.sh sets FB_MULTI_BUFFER=2, the framebuffer is two screens high): after a flip
  * the visible buffer is the other half and holds hmi's frame, so a picture painted into

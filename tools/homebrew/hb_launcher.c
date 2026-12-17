@@ -293,10 +293,30 @@ static void drives_scan(void) {
 
 /* ================= pages ================= */
 
-enum { PAGE_MENU, PAGE_VIEWER, PAGE_CARD, PAGE_REPORTS, PAGE_TEXT, PAGE_EXIT, PAGE_FILES };
+enum { PAGE_MENU, PAGE_VIEWER, PAGE_CARD, PAGE_REPORTS, PAGE_TEXT, PAGE_EXIT, PAGE_FILES, PAGE_MEDIA, PAGE_VPLAY };
 
-static const char *const main_items[] = { "Image viewer", "Files", "System info", "Environment dump to USB", "Test card" };
-static struct list main_list = { "Homebrew", 5, 0, main_items };
+static const char *const main_items[] = { "Image viewer", "Files", "System info", "Environment dump to USB", "Test card", "Media test" };
+static struct list main_list = { "Homebrew", 6, 0, main_items };
+
+/* Media test (diagnostic, see the section before session()): a video file opened in the
+ * file browser gets the list of ways to run it. */
+enum { MV_BOTH_FG, MV_VIDEO_FG, MV_AUDIO, MV_DEC_HW, MV_DEC_SW, MV_BOTH_BG, MV_N, MV_TONE, MV_TONE_APLAY, MV_TONE_DEFAULT, MV_TONE_ALL };
+static const char *const mv_items[MV_N] = {
+    "Video and sound, overlay plane", "Video only, overlay plane", "Sound only",
+    "Decode speed, hardware, no picture", "Decode speed, software, no picture",
+    "Video and sound, main plane" };
+static char g_mv_path[640], g_mv_title[40] = "Video";
+static int g_mv_back = PAGE_FILES;            /* page the variants list's back button returns to */
+static char g_mv_adev[48];                    /* sound device of the last run */
+static struct list mv_list = { g_mv_title, MV_N, 0, mv_items };
+static const char *const media_items[] = { "Audio and video info", "Tone, media output, GStreamer", "Tone, media output, aplay",
+    "Tone, default output, aplay", "Tone on each output in turn", "Test variants for the last video" };
+static struct list media_list = { "Media test", 6, 0, media_items };
+static int media_run(int variant);
+static void media_info(void);
+static int video_supported(const char *name) {
+    return has_ext(name, ".mp4") || has_ext(name, ".m4v") || has_ext(name, ".mov");
+}
 
 static char g_imgs[MAX_IMAGES][128];
 static unsigned char g_img_drv[MAX_IMAGES];   /* index into g_drv */
@@ -907,14 +927,16 @@ static void text_set(const char *raw, size_t len) {
 
 /* Run a shell script, wrap its output for the text page; slug: also save it to the card. */
 static void run_text(const char *title, const char *script, const char *slug) {
-    char cmd[1024], *raw = malloc(TEXT_MAX);
+    size_t clen = strlen(script) + 16;
+    char *cmd = malloc(clen), *raw = malloc(TEXT_MAX);
     size_t len = 0;
     FILE *fp;
     snprintf(g_txt_title, sizeof(g_txt_title), "%s", title);
     g_txt_status[0] = 0;
-    if (!raw) { text_set("", 0); snprintf(g_txt_status, sizeof(g_txt_status), "Out of memory"); return; }
-    snprintf(cmd, sizeof(cmd), "( %s ) 2>&1", script);
+    if (!raw || !cmd) { free(raw); free(cmd); text_set("", 0); snprintf(g_txt_status, sizeof(g_txt_status), "Out of memory"); return; }
+    snprintf(cmd, clen, "( %s ) 2>&1", script);      /* any length: a cut-off script printed nothing at all */
     fp = popen(cmd, "r");
+    free(cmd);
     if (fp) {
         size_t got;
         while (len < TEXT_MAX && (got = fread(raw + len, 1, TEXT_MAX - len, fp)) > 0) len += got;
@@ -1153,6 +1175,19 @@ static int files_tap(int x, int y) {
         logf_("files: viewer on %s, %d picture(s), starting at %d", g_fpath, g_nimgs, g_img_idx + 1);
         return PAGE_VIEWER;
     }
+    if (video_supported(g_fe[i].name)) {                                /* media test on this file */
+        snprintf(g_mv_path, sizeof(g_mv_path), "%s", p);
+        fit_label(g_mv_title, sizeof(g_mv_title), g_fe[i].name, F_TITLE, 560);
+        mv_list.top = 0;
+        logf_("files: play %s", p);
+        /* play it straight away (video and sound on the overlay plane). If that ends
+         * cleanly the file list comes back; if not, the output is shown, and its back
+         * button leads to the list of test variants for this file. */
+        g_mv_back = PAGE_FILES;
+        if (media_run(MV_BOTH_FG)) return PAGE_FILES;
+        g_txt_back = PAGE_VPLAY;
+        return PAGE_TEXT;
+    }
     return files_open_text(p, g_fe[i].name, g_fe[i].size);
 }
 
@@ -1163,6 +1198,8 @@ static void draw_page(int page) {
     else if (page == PAGE_CARD) draw_card();
     else if (page == PAGE_REPORTS) draw_list(&report_list);
     else if (page == PAGE_TEXT) draw_text_page();
+    else if (page == PAGE_MEDIA) draw_list(&media_list);
+    else if (page == PAGE_VPLAY) draw_list(&mv_list);
 }
 
 /* A tap at (x,y) on page: returns the next page. */
@@ -1187,7 +1224,35 @@ static int handle_tap(int page, int x, int y) {
             return PAGE_TEXT;
         }
         if (hit == 4) return PAGE_CARD;
+        if (hit == 5) { media_list.top = 0; return PAGE_MEDIA; }
         return PAGE_MENU;
+    }
+    if (page == PAGE_MEDIA) {
+        hit = list_hit(&media_list, x, y);
+        if (hit == HIT_BACK) return PAGE_MENU;
+        if (hit == 0) { media_info(); g_txt_back = PAGE_MEDIA; return PAGE_TEXT; }
+        if (hit >= 1 && hit <= 4) {
+            static const int v[] = { 0, MV_TONE, MV_TONE_APLAY, MV_TONE_DEFAULT, MV_TONE_ALL };
+            media_run(v[hit]); g_txt_back = PAGE_MEDIA; return PAGE_TEXT;
+        }
+        if (hit == 5) {
+            if (g_mv_path[0]) { mv_list.top = 0; g_mv_back = PAGE_MEDIA; return PAGE_VPLAY; }
+            snprintf(g_txt_title, sizeof(g_txt_title), "Media test");
+            g_txt_status[0] = 0;
+            {
+                static const char msg[] = "No video has been opened yet.\nOpen an .mp4, .m4v or .mov file in Files first.\n";
+                text_set(msg, sizeof(msg) - 1);
+            }
+            g_txt_back = PAGE_MEDIA;
+            return PAGE_TEXT;
+        }
+        return PAGE_MEDIA;
+    }
+    if (page == PAGE_VPLAY) {
+        hit = list_hit(&mv_list, x, y);
+        if (hit == HIT_BACK) return g_mv_back;
+        if (hit >= 0 && hit < MV_N) { media_run(hit); g_txt_back = PAGE_VPLAY; return PAGE_TEXT; }
+        return PAGE_VPLAY;
     }
     if (page == PAGE_VIEWER) return viewer_tap(x, y);
     if (page == PAGE_FILES) return files_tap(x, y);
@@ -1262,6 +1327,276 @@ static int chord_wait(void) {
     return left > 0 ? (int)left : 0;
 }
 
+/* ================= media test =================
+ * Diagnostic for a video player and for sound from a program of ours. Nothing here is a
+ * player yet: each entry runs one gst-launch pipeline built from elements the firmware
+ * already has (vpudec = hardware decoder, mfw_v4lsink = video output, ffdec_aac,
+ * alsasink) plus qtdemux from the media patch, and shows and saves what gst-launch
+ * printed, how it ended and how long it ran. Whether there was a picture, where, and
+ * whether there was sound has to be seen and heard by the person in the car.
+ *
+ * Planes: mfw_v4lsink draws through /dev/video17 ("DISP3 FG", the plane the session's
+ * own picture is on) or /dev/video16 ("DISP3 BG", hmi's plane). For the overlay variants
+ * the session stops drawing and leaves fb1 the opaque top plane; for the main plane
+ * variant fb1 is blanked. Afterwards the session takes fb1 back (overlay_resume).
+ *
+ * The two "decode speed" entries decode the whole file as fast as possible into
+ * fakesink: running time against the file's length says whether the hardware decoder
+ * works at all, and how far software decoding (ffdec_h264) is from real time. */
+#include <sys/wait.h>
+#include <math.h>
+
+/* The firmware ships /usr/bin/gst-launch-0.10 and gst-inspect-0.10 without the execute
+ * bit (mode 0644, on a read-only root file system; seen in the package and in the unit's
+ * environment dump), so "gst-launch" answers "Permission denied". They are started
+ * through the dynamic loader instead, which only needs to read the file. $G and $I are
+ * the two commands. */
+#define MEDIA_ENV_ \
+    "R=/tmp; [ -d /dev/shm ] && R=/dev/shm; export HB_R=$R GST_REGISTRY=$R/hb_gst_registry.bin " \
+    "GST_PLUGIN_PATH=/opt/gstplugins GST_REGISTRY_FORK=no GST_DEBUG_NO_COLOR=1; " \
+    "L=; for l in /lib/ld-linux.so.3 /lib/ld-linux-armhf.so.3 /lib/ld-linux.so.2; do [ -e $l ] && { L=$l; break; }; done; " \
+    "G=/usr/bin/gst-launch-0.10; [ -x $G ] || G=\"$L $G\"; I=/usr/bin/gst-inspect-0.10; [ -x $I ] || I=\"$L $I\"; "
+static const char MEDIA_ENV[] = MEDIA_ENV_ "export GST_DEBUG=2; ";
+
+static const char *media_tmp(void) { struct stat st; return (!stat("/dev/shm", &st) && S_ISDIR(st.st_mode)) ? "/dev/shm" : "/tmp"; }
+
+static void media_info(void) {
+    static const char sc[] =
+        MEDIA_ENV_
+        "echo \"== commands: $G / $I\"; ls -l /usr/bin/gst-launch-0.10 /usr/bin/gst-inspect-0.10 /usr/bin/aplay /lib/ld-linux* 2>&1;"
+        "echo '== sound cards'; cat /proc/asound/cards 2>&1; echo '== pcm'; cat /proc/asound/pcm 2>&1;"
+        /* Reading a stream's status file can block for ever (it did in the emulator, on
+         * card0/pcm0c), so each file is read by its own background cat, and whatever has
+         * not answered after two seconds is killed. */
+        "echo '== pcm stream status and hw params (2 s limit per file)'; T=$R/hb_pcm; i=100; PIDS=;"
+        "for f in /proc/asound/card*/pcm*/sub*/status /proc/asound/card*/pcm*/sub*/hw_params; do [ -e $f ] || continue;"
+        " ( echo \"-- $f\"; exec cat $f ) > $T.$i 2>&1 & PIDS=\"$PIDS $!\"; i=$((i+1)); done;"
+        "sleep 2; for q in $PIDS; do kill -9 $q 2>/dev/null && echo \"(a read did not answer and was stopped)\"; done;"
+        "cat $T.* 2>/dev/null; rm -f $T.*;"
+        "echo '== /dev/snd'; ls -l /dev/snd 2>&1;"
+        "echo '== video devices'; for d in /sys/class/video4linux/*; do [ -e $d/name ] && echo \"$d: $(cat $d/name)\"; done;"
+        "ls -l /dev/video* /dev/mxc_vpu /dev/mxc_ipu 2>&1;"
+        "echo '== framebuffers'; for d in /sys/class/graphics/fb*; do echo \"$d: $(cat $d/name 2>/dev/null)"
+        " blank=$(cat $d/blank 2>/dev/null) mode=$(cat $d/mode 2>/dev/null) bpp=$(cat $d/bits_per_pixel 2>/dev/null)"
+        " virtual=$(cat $d/virtual_size 2>/dev/null)\"; done;"
+        "echo '== elements'; for e in qtdemux vpudec mfw_v4lsink ffdec_h264 ffdec_aac alsasink wavparse audioconvert"
+        " audioresample fakesink queue; do if $I $e >/dev/null 2>&1; then echo \"$e: present\"; else echo \"$e: MISSING\"; fi; done;"
+        "echo '== vpudec'; $I vpudec 2>&1 | head -n 140;"
+        "echo '== mfw_v4lsink'; $I mfw_v4lsink 2>&1 | head -n 140;"
+        "echo '== alsasink'; $I alsasink 2>&1 | head -n 80;"
+        "echo '== asound.conf (pcm names)'; grep -n '^pcm\\|^ctl\\|pcm \"' /etc/asound.conf 2>&1;"
+        "echo '== media processes'; ps | grep -i 'media\\|gst\\|carplay\\|hmi' | grep -v grep";
+    draw_title("Media test");
+    draw_back_button();
+    text(48, 100, F_LIST, C_WHITE, "Collecting...");
+    if (g_fbfd >= 0) present();
+    run_text("Audio and video info", sc, "media_info");
+}
+
+/* 3 s of 440 Hz, 44.1 kHz 16-bit stereo, about -12 dB, 30 ms fades */
+static int media_write_tone(const char *path) {
+    enum { RATE = 44100, N = RATE * 3 };
+    static const unsigned char hdr0[] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x44\xac\0\0\x10\xb1\x02\0\x04\0\x10\0data\0\0\0\0";
+    unsigned char hdr[44];
+    int16_t *pcm = malloc((size_t)N * 4);
+    uint32_t dlen = N * 4, rlen = dlen + 36;
+    FILE *fp;
+    int i, ok;
+    if (!pcm) return -1;
+    memcpy(hdr, hdr0, 44);
+    memcpy(hdr + 4, &rlen, 4); memcpy(hdr + 40, &dlen, 4);        /* little-endian host and target */
+    for (i = 0; i < N; i++) {
+        double env = i < RATE * 3 / 100 ? i / (RATE * 0.03) : i > N - RATE * 3 / 100 ? (N - i) / (RATE * 0.03) : 1.0;
+        int16_t v = (int16_t)(8000.0 * env * sin(2.0 * 3.14159265358979 * 440.0 * i / RATE));
+        pcm[2 * i] = pcm[2 * i + 1] = v;
+    }
+    fp = fopen(path, "wb");
+    ok = fp && fwrite(hdr, 1, 44, fp) == 44 && fwrite(pcm, 4, N, fp) == (size_t)N;
+    if (fp) fclose(fp);
+    free(pcm);
+    return ok ? 0 : -1;
+}
+
+static int media_run(int variant) {
+    static int reg_ms = -1;
+    static const char *const slugs[] = { "media_av_overlay", "media_v_overlay", "media_audio", "media_dec_hw", "media_dec_sw", "media_av_main", "", "media_tone", "media_tone_aplay", "media_tone_default", "media_tone_all" };
+    static const char VDEC[] = "filesrc location=\"$HB_F\" ! qtdemux name=d d.video_00 ! queue ! ";
+    static const char ADEC[] = "d.audio_00 ! queue ! ffdec_aac ! audioconvert ! audioresample ! alsasink device=$HB_ADEV";
+    static const char *const tlabel[] = { "Tone, media output, GStreamer", "Tone, media output, aplay", "Tone, default output, aplay", "Tone on each output in turn" };
+    int tone = variant >= MV_TONE;
+    const char *label = tone ? tlabel[variant - MV_TONE] : mv_items[variant];
+    const char *how = "ended by itself";
+    const char *tmp = media_tmp();
+    char pipe_[700], cmd[1500], logp[64], tonep[64], hdr[1800], *raw;
+    int plane = (variant == MV_BOTH_FG || variant == MV_VIDEO_FG) ? 17 : variant == MV_BOTH_BG ? 16 : 0;
+    int status = 0, stopping = 0, done = 0, hl;
+    long t0, t_stop = 0, last_draw = 0, ms;
+    size_t len = 0, cap = TEXT_MAX;
+    struct stat st;
+    pid_t pid;
+
+    snprintf(logp, sizeof(logp), "%s/hb_media.log", tmp);
+    snprintf(tonep, sizeof(tonep), "%s/hb_tone.wav", tmp);
+    if (tone) {
+        if (media_write_tone(tonep)) logf_("media: cannot write %s: %s", tonep, strerror(errno));
+        if (variant == MV_TONE) snprintf(pipe_, sizeof(pipe_), "filesrc location=%s ! wavparse ! audioconvert ! audioresample ! alsasink device=$HB_ADEV", tonep);
+        else if (variant == MV_TONE_APLAY) snprintf(pipe_, sizeof(pipe_), "aplay -D $HB_ADEV %s", tonep);
+        else if (variant == MV_TONE_DEFAULT) snprintf(pipe_, sizeof(pipe_), "aplay %s", tonep);
+        else snprintf(pipe_, sizeof(pipe_),        /* every playback stream of both cards, 3 s each */
+                      "for d in 0,0 0,1 0,2 0,3 0,4 1,1 1,2; do echo \"== output plughw:$d\"; aplay -D plughw:$d %s; echo \"exit code $?\"; done", tonep);
+    } else if (plane) {
+        snprintf(pipe_, sizeof(pipe_), "%svpudec ! mfw_v4lsink device=/dev/video%d%s%s", VDEC, plane,
+                 variant == MV_VIDEO_FG ? "" : " ", variant == MV_VIDEO_FG ? "" : ADEC);
+    } else if (variant == MV_AUDIO) {
+        snprintf(pipe_, sizeof(pipe_), "filesrc location=\"$HB_F\" ! qtdemux name=d %s", ADEC);
+    } else {
+        snprintf(pipe_, sizeof(pipe_), "%s%s ! fakesink sync=false silent=true", VDEC, variant == MV_DEC_HW ? "vpudec" : "ffdec_h264");
+    }
+    setenv("HB_F", g_mv_path, 1);
+    {   /* Sound device. The ALSA "default" of this unit leads to hw:1,1 (the MirrorLink
+         * stream); the stock player is started with "hw:0,2" and opens plughw:0,2, so that
+         * is used here. The first line of a file homebrew/audio_device on a drive
+         * replaces it, for trying others without a new build. */
+        char adev[48] = "plughw:0,2", p[160];
+        int k;
+        drives_scan();
+        for (k = 0; k < g_ndrv; k++) {
+            FILE *fp;
+            snprintf(p, sizeof(p), "%s/homebrew/audio_device", g_drv[k].mnt);
+            if ((fp = fopen(p, "r"))) {
+                char line[48];
+                if (fgets(line, sizeof(line), fp)) {
+                    size_t n = strcspn(line, "\r\n \t");
+                    line[n] = 0;
+                    if (n && strspn(line, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:,_.-") == n) snprintf(adev, sizeof(adev), "%s", line);
+                }
+                fclose(fp);
+                break;
+            }
+        }
+        setenv("HB_ADEV", adev, 1);
+        snprintf(g_mv_adev, sizeof(g_mv_adev), "%s", adev);
+    }
+
+    draw_title("Media test");
+    draw_back_button();
+    text(48, 100, F_LIST, C_WHITE, label);
+    text(48, 150, F_SMALL, C_GREY, "Preparing...");
+    if (g_fbfd >= 0) present();
+    if (reg_ms < 0) {             /* the first GStreamer start scans every plugin: keep that out of the timing */
+        long r0 = now_ms();
+        snprintf(cmd, sizeof(cmd), "%s $I fakesink >/dev/null 2>&1", MEDIA_ENV);
+        if (system(cmd)) logf_("media: gst-inspect did not run cleanly");
+        reg_ms = (int)(now_ms() - r0);
+        logf_("media: plugin registry prepared in %d ms", reg_ms);
+    }
+    if (variant == MV_TONE_ALL) snprintf(cmd, sizeof(cmd), "%s", pipe_);
+    else if (tone && variant != MV_TONE) snprintf(cmd, sizeof(cmd), "exec %s", pipe_);
+    else snprintf(cmd, sizeof(cmd), "%s exec $G -v %s", MEDIA_ENV, pipe_);
+
+    /* the screen during the run */
+    if (plane) {
+        text(48, 190, F_SMALL, C_GREY, "The picture should appear now. Touch the screen to stop.");
+        if (g_fbfd >= 0) present();
+        overlay_pause(plane == 16);
+    }
+    logf_("media: %s: %s", label, pipe_);
+    t0 = now_ms();
+    pid = fork();
+    if (pid == 0) {
+        int fd = open(logp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+        fd = open("/dev/null", O_RDONLY);
+        if (fd >= 0) { dup2(fd, 0); if (fd > 0) close(fd); }
+        g_ofd = -1;                                   /* not ours to release */
+        setpgid(0, 0);                                /* own process group: a stop reaches a shell loop's children */
+        signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) { logf_("media: fork: %s", strerror(errno)); done = 1; how = "could not start"; }
+    while (!done) {
+        struct pollfd pfd[2] = { { g_sock, POLLIN, 0 }, { g_tfd, POLLIN, 0 } };
+        int x, y, t;
+        poll(pfd, g_tfd >= 0 ? 2 : 1, 100);
+        if (pfd[0].revents & POLLIN) keys_read();
+        t = (g_tfd >= 0 && (pfd[1].revents & POLLIN)) ? touch_poll(&x, &y) : 0;
+        if (waitpid(pid, &status, WNOHANG) == pid) break;
+        if (!stopping) {
+            const char *why = NULL;
+            if (t & TOUCH_TAP) why = "stopped by touch";
+            else if (g_close_key || chord_wait() == 0) why = "stopped by a key";
+            else if (now_ms() - t0 > 20 * 60 * 1000L) why = "stopped after 20 minutes";
+            if (why) { how = why; stopping = 1; t_stop = now_ms(); kill(-pid, SIGINT); kill(pid, SIGINT); }
+        } else if (stopping == 1 && now_ms() - t_stop > 4000) {
+            how = "did not stop when asked, killed"; stopping = 2; kill(-pid, SIGKILL); kill(pid, SIGKILL);
+        }
+        if (!plane && now_ms() - last_draw >= 1000) {
+            last_draw = now_ms();
+            draw_title("Media test");
+            draw_back_button();
+            text(48, 100, F_LIST, C_WHITE, label);
+            textf(48, 150, F_SMALL, C_GREY, "Running, %ld s. Touch the screen to stop.", (now_ms() - t0) / 1000);
+            if (variant == MV_TONE_ALL) {             /* which output is sounding: last "== output" line of the log */
+                FILE *lf = fopen(logp, "r");
+                char line[120], cur[120] = "";
+                if (lf) {
+                    while (fgets(line, sizeof(line), lf)) if (!strncmp(line, "== output ", 10)) { line[strcspn(line, "\n")] = 0; snprintf(cur, sizeof(cur), "%s", line + 3); }
+                    fclose(lf);
+                }
+                text(48, 210, F_LIST, C_WHITE, cur);
+            }
+            if (g_fbfd >= 0) present();
+        }
+    }
+    ms = now_ms() - t0;
+    if (plane) overlay_resume();
+
+    hl = snprintf(hdr, sizeof(hdr), "Media test: %s\n", label);
+    if (!tone) {
+        long long fsz = stat(g_mv_path, &st) ? -1 : (long long)st.st_size;
+        hl += snprintf(hdr + hl, sizeof(hdr) - hl, "File: %s (%lld bytes)\n", g_mv_path, fsz);
+    }
+    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Result: %s", how);
+    if (pid > 0) {
+        if (WIFEXITED(status)) hl += snprintf(hdr + hl, sizeof(hdr) - hl, ", exit code %d", WEXITSTATUS(status));
+        else if (WIFSIGNALED(status)) hl += snprintf(hdr + hl, sizeof(hdr) - hl, ", ended by signal %d", WTERMSIG(status));
+    }
+    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "\nRan for %ld.%ld s (plugin registry prepared in %d ms before that)\n", ms / 1000, ms % 1000 / 100, reg_ms);
+    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Sound device ($HB_ADEV): %s\n", g_mv_adev);
+    if (plane) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Video output: /dev/video%d (%s)\n", plane, plane == 17 ? "overlay plane, fb1 left on top" : "main plane, fb1 blanked");
+    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "%s: %s\n\n--- output ---\n", (tone && variant != MV_TONE) ? "Command" : "Pipeline", pipe_);
+    logf_("media: %s: %s, %ld ms, status 0x%x", label, how, ms, status);
+
+    raw = malloc(cap);
+    snprintf(g_txt_title, sizeof(g_txt_title), "%s", label);
+    g_txt_status[0] = 0;
+    if (!raw) { text_set(hdr, hl); return 0; }   /* (no memory for the log: header only) */
+    memcpy(raw, hdr, hl); len = hl;
+    {   /* the log: all of it if it fits, else its first and last part */
+        FILE *fp = fopen(logp, "rb");
+        size_t room = cap - len - 64, half = room / 2;
+        if (!fp) len += snprintf(raw + len, cap - len, "(no output file: %s)\n", strerror(errno));
+        else {
+            long total;
+            fseek(fp, 0, SEEK_END); total = ftell(fp); fseek(fp, 0, SEEK_SET);
+            if (total <= (long)room) len += fread(raw + len, 1, room, fp);
+            else {
+                len += fread(raw + len, 1, half, fp);
+                len += snprintf(raw + len, 64, "\n[... %ld bytes left out ...]\n", total - 2 * (long)half);
+                fseek(fp, -(long)half, SEEK_END);
+                len += fread(raw + len, 1, half, fp);
+            }
+            if (!total) len += snprintf(raw + len, cap - len, "(nothing was printed)\n");
+            fclose(fp);
+        }
+    }
+    save_report(slugs[variant], raw, len);
+    text_set(raw, len);
+    free(raw);
+    return pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;      /* 1: ran and ended cleanly */
+}
+
 static void session(int idle_s) {
     int page = PAGE_MENU, dirty = 1;
     long last_touch = now_ms(), last_present = 0;
@@ -1324,7 +1659,7 @@ static void session(int idle_s) {
 static int dump_pages(const char *dir) {
     static const struct { int page; const char *name; } pages[] = {
         { PAGE_MENU, "menu" }, { PAGE_REPORTS, "reports" }, { PAGE_TEXT, "text" },
-        { PAGE_CARD, "card" }, { PAGE_VIEWER, "viewer" } };
+        { PAGE_CARD, "card" }, { PAGE_MEDIA, "media" }, { PAGE_VPLAY, "media_variants" }, { PAGE_VIEWER, "viewer" } };
     unsigned i;
     W = 800; H = 480;
     V.xres = W; V.yres = H; V.bits_per_pixel = 32;

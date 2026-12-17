@@ -530,6 +530,106 @@ Harness traps:
   alive; they then send their keys and taps to the next emulator started (ports 4444 /
   4445 are fixed). Make sure no `capture.sh` is left before starting another run.
 
+## Media test (diagnostic for a video player; build 5.9.9.43)
+
+Purpose: find out on the unit whether a program of ours can show video through the
+hardware decoder and play sound, before a player is built. Nothing here is a player with
+controls. Source: the "media test" section of `tools/homebrew/hb_launcher.c`.
+
+**What the firmware provides (confirmed from the stock package and the unit dump of
+2026-12-16):** GStreamer 0.10 with `vpudec` (Freescale VPU hardware decoder; its caps
+list H.264, MPEG-4, Xvid, MPEG-1/2, VC-1/WMV3, VP8, MJPEG), `mfw_v4lsink` (video output
+through `/dev/video16` = "DISP3 BG" or `/dev/video17` = "DISP3 FG"), `ffdec_h264`,
+`ffdec_aac`, `avidemux`, `asfdemux`, `alsasink`, `wavparse`, and with the media patch
+`qtdemux` in `/opt/gstplugins`. Absent: matroska, mpegts, flv, videoscale, videorate. The
+kernel log of the unit shows `VPU initialized` and both video devices. The stock
+`usr/bin/media_player` itself contains a video path (strings `decvd`, `vdsink`).
+
+**Two obstacles found before the first car test:**
+
+- `/usr/bin/gst-launch-0.10` and `gst-inspect-0.10` are shipped with mode 0644 (not
+  executable) on a read-only root file system, in the package and on the unit. Starting
+  them answers "Permission denied". They are started through the dynamic loader instead:
+  `/lib/ld-linux.so.3 /usr/bin/gst-launch-0.10 ...`, which only needs to read the file.
+  `aplay` is 0755; `amixer`, `arecord`, `alsactl` are absent.
+- The ALSA `default` device is not the media output. `/etc/asound.conf`: `default` ->
+  `asymed` -> `dmix_44100` -> `hw:1,1` (`mlink_ssi`, the MirrorLink stream on card
+  `alps-a2dp`). The stock player is started as `/usr/bin/media_player 1 ... hw:0,2` (seen
+  in the environment dumps) and opens `plughw:0,2` (`ESAI_ASRC` on card
+  `Eagle2-platform`, one playback substream, no dmix in front of it). The media test
+  therefore uses `plughw:0,2`; the first line of a file `homebrew/audio_device` on a
+  drive replaces it. Hypothesis, not verified: while the stock player holds `hw:0,2` a
+  second open is refused as busy, and whether that stream reaches the amplifier depends
+  on the source the VIP/DSP has selected.
+
+**Menu "Media test":**
+
+| Entry | What runs |
+|---|---|
+| Audio and video info | report: sound cards, PCM streams and their state, video devices, both planes, presence of each pipeline element, `gst-inspect` of `vpudec`, `mfw_v4lsink`, `alsasink` |
+| Tone, media output, GStreamer | `filesrc ! wavparse ! audioconvert ! audioresample ! alsasink device=plughw:0,2` |
+| Tone, media output, aplay | `aplay -D plughw:0,2` |
+| Tone, default output, aplay | `aplay` |
+| Tone on each output in turn | `aplay -D plughw:C,D` for 0,0 0,1 0,2 0,3 0,4 1,1 1,2, three seconds each, current one shown |
+| Test variants for the last video | the list below |
+
+The tone is a generated WAV (440 Hz, 3 s, 44.1 kHz stereo) in `/dev/shm`.
+
+**Video files.** Tapping an `.mp4`, `.m4v` or `.mov` in the file browser runs the first
+variant at once. If the pipeline ends with exit code 0 the file list returns; otherwise
+its output is shown and the back button leads to the variants. There are no playback
+controls; a touch stops the run.
+
+| Variant | Pipeline (after `filesrc ! qtdemux name=d`) |
+|---|---|
+| Video and sound, overlay plane | `d.video_00 ! queue ! vpudec ! mfw_v4lsink device=/dev/video17` and `d.audio_00 ! queue ! ffdec_aac ! audioconvert ! audioresample ! alsasink` |
+| Video only, overlay plane | the video branch alone |
+| Sound only | the audio branch alone |
+| Decode speed, hardware, no picture | `vpudec ! fakesink sync=false` |
+| Decode speed, software, no picture | `ffdec_h264 ! fakesink sync=false` |
+| Video and sound, main plane | as the first, with `/dev/video16` |
+
+Each run saves a report `homebrew/reports/media_<variant>_NNN.txt`: file, pipeline,
+sound device, how it ended (by itself, touch, key, killed), exit code, running time and
+the output of `gst-launch -v` with `GST_DEBUG=2`. The plugin registry is a separate file
+(`/dev/shm/hb_gst_registry.bin`), prepared before the timed run.
+
+**Planes.** For the overlay variants the session stops drawing, unmaps fb1 and leaves it
+the opaque top plane (`overlay_pause(0)`), so the sink's picture is on top; afterwards
+`overlay_resume()` sets fb1 back to 800x480 32 bpp and the next frame re-issues the
+global alpha and unblank. For the main plane variant fb1 is blanked and fb0's local alpha
+restored first. The stock rear-camera program `/opt/camera` uses the same pair
+(`/dev/fb1`, `/dev/video17`): engaging reverse during a session or a video is untested.
+
+**Emulator (2026-12-16, `tools/emu/ui_media.sh`, runs `med1` to `med4`).** The emulator
+has the two sound cards by name but no audio output, no VPU and no V4L2 output device,
+so playback cannot be judged there. Found and fixed with it: the non-executable
+`gst-launch` (above); the info report printed nothing because its script was longer than
+`run_text()`'s 1024-byte command buffer (now sized to the script); the info report hung
+for ever on `read < /proc/asound/card0/pcm0c/sub0/status`, a read that never returns in
+the emulator (each such file is now read by a background `cat` that is killed after two
+seconds; whether the unit blocks the same way is not known). Confirmed there: the tone
+and the "Sound only" pipelines run to the end with exit code 0, software decoding of a
+34 s 854x480 clip into `fakesink` completes (24.8 s under emulation, which says nothing
+about the unit's CPU), the video variants stop at
+`vpudec_core_init: Func VPU_DecGetVersionInfo failed` as expected without a VPU, the
+overlay is paused and resumed around them, a run is stopped by touch, reports are saved,
+and the session closes with the screen restored. Not verified anywhere yet: a picture,
+sound, and the plane handover on real hardware.
+
+Fourth emulator pass (`med4`, with the sound device change): tone through GStreamer on
+`plughw:0,2` exit code 0; the each-output tone names the current output on screen and
+stops by touch (in the emulator `aplay` reports `write error: Input/output error` on the
+outputs, its sound devices being stand-ins); all video variants, the overlay handover for
+both planes and the session close as before.
+
+Build: 5.9.9.43 = 5.9.9.41 with this launcher. Compared file by file, the two packages
+differ only in `opt/hb_launcher` and `opt/stdplus.ini`. sha256 of the package
+`dcd7f7b2…745d45`, of the launcher `6ce83b3f…`. Not yet on the unit.
+
+Test files (outside git, `test-media/video/`): H.264 + AAC in MP4, 360p to 1080p,
+130 kbit/s to 12 Mbit/s, Baseline, Main and High profile, 23.976, 25 and 30 fps.
+
 ## Not verified / open
 
 - Everything on the unit: key values and codes, whether `/dev/fb0` writes are visible
@@ -588,10 +688,12 @@ the menu; all other rows of the 5.9.9.30 table still pass; no segfault. USB in t
 browser is untested (no USB drive in the emulator). The overlay plane of 5.9.9.37 is
 included and still untested on the unit. (Superseded: see "Third run on the unit" below.)
 
-## Third run on the unit (build 5.9.9.39 or 5.9.9.40, reported 2026-12-16)
+## Third run on the unit (build 5.9.9.38, reported 2026-12-16)
 
-Reported by the owner after flashing one of the two builds (which of the two was not
-recorded; they differ only in the band plan):
+Reported by the owner. The build was first recorded here as "5.9.9.39 or 5.9.9.40"; a
+full dump of the unit taken the same day shows 5.9.9.38 installed (version file and every
+file hash). `hb_launcher` is byte-identical in 5.9.9.38, 39 and 40, so the results below
+hold for all three:
 
 - **Overlay plane: confirmed.** "overlay works great". The launcher stays on screen and
   the flicker and the overdraw by hmi seen on 5.9.9.36 are gone. This confirms on

@@ -405,7 +405,7 @@ def choose(info, have):
     b = blockers("media", have)
     offer("media", "More music formats",
           ["Plays M4A/AAC, ALAC, FLAC, OGG and WAV from SD and USB, next to MP3.",
-           "Confirmed in a car. WMA does not work on the unit."],
+           "Confirmed in a car. WMA plays only without embedded cover art."],
           True, info["media_ok"] and info["has_player"] and info["has_launch"] and not b,
           "missing " + ", ".join(b) if b else "this firmware file is not the supported stock build")
     if sel["media"]:

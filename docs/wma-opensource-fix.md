@@ -101,6 +101,23 @@ bundled `libgstffmpeg.so` (the player instantiates all three up front).
 (`wavparse`) still pick the same elements as before; none of them uses
 `universal_demuxer`. No `ERROR_TYPE_RET` in the run.
 
+## Car result: WMA plays when the file carries no embedded picture (reported 2026-12-16)
+
+Reported by the owner on 2026-12-16: WMA does play on the unit, as long as the file has no
+embedded album art. This corrects the earlier record "WMA does not play on hardware"
+(`docs/media-formats-table.md`, car result of 2026-12-08), which was obtained with a file
+that had an embedded picture. The test file that plays is `sample_audioonly.wma`
+(WMA v2, 44.1 kHz stereo, tags present, no picture stream).
+
+This matches the limit already recorded below ("A WMA file that carries a real video
+stream is skipped"): the first test file had its cover encoded by ffmpeg as an
+`msmpeg4v3` video stream, `asfdemux` exposes that pad first, and the audio-only handler
+fails to link it. The car result therefore confirms on hardware both halves of what the
+emulator showed: the WMA fix works, and a file whose artwork is a video stream is
+skipped. Not tested on the unit: a WMA file with artwork stored as metadata (the usual
+case for files made by Windows Media Player), which is expected to play. Album art is not
+shown for WMA in any case, since `libalbumart.so` does not parse ASF.
+
 ## Known limits
 
 - **Not yet tested on real hardware**, where the audio sink is clock-paced

@@ -155,6 +155,20 @@ confirmed), reference-hash report in the wizard, README and documentation change
 unchanged (`prebuilt.json` identical to v0.1.1); 5.9.9.41 rebuilt from this zip with
 `patchelf` 0.18.0 again has SHA-256 `2e4541bd…`. Zip SHA-256 `5365c4b1…`.
 
+**5.9.9.43** (2026-12-16): 5.9.9.41 plus the launcher's media test
+(`docs/homebrew-launcher.md`, "Media test"); emulator scenario
+`tools/emu/ui_media.sh` with a card made by
+`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. Next AP version: 5.9.9.44.
+
+**Unit state on 2026-12-16 (full dump with upstream's dumper package).** The unit runs
+5.9.9.38, not 5.9.9.39/40 as assumed above; all files of that build match by hash. The
+file system also holds two plugin files left by the earliest media builds, in the system
+plugin directory (`/usr/lib/gstreamer-0.10/libgstisomp4.so` and an older
+`libgstogg.so`), and the empty `/opt/lib/media_fixes.debug`. A firmware update never
+deletes files, so a unit flashed only with current builds would not have them; results
+obtained on this unit may depend on them (a pipeline without `GST_PLUGIN_PATH` still finds
+`qtdemux` here). The dump is kept outside git; the analysis is in `docs/private/`.
+
 ## 1. Build inputs for `--ffmpeg-media`
 
 ```sh
