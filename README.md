@@ -43,7 +43,9 @@ Developed against stock 5532 (VW PQ ROW) and tested on one unit. The patcher ver
 
 Confirmed on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher with its menu, image viewer, file browser (SD and USB) and reports. The launcher is drawn on the display's overlay plane, which removed the flicker seen in earlier builds when the stock UI redrew beneath it. WMA plays on the unit. A WMA file whose cover art is stored as a video stream (as ffmpeg writes it) is skipped; details are in `docs/wma-opensource-fix.md`.
 
-The unit tests were made with builds up to 5.9.9.40. The builds of release v0.1.0 and later differ in two libraries that are stripped of debug data (identical loaded sections); those files have run in the emulator but not yet on a unit.
+The two libraries that are stripped of debug data since release v0.1.0 are confirmed on the unit as well (build 5.9.9.43).
+
+In development, not part of a release: a media test in the launcher, as groundwork for a video player. On the unit, sound from the launcher's own pipeline works; the hardware video decoder does not yet accept H.264 from MP4 files (`docs/homebrew-launcher.md`, "Media test").
 
 Each document in `docs/` states what was confirmed on hardware, what ran only in the emulator, and what remains a hypothesis.
 

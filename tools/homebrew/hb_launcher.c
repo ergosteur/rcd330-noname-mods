@@ -300,9 +300,10 @@ static struct list main_list = { "Homebrew", 6, 0, main_items };
 
 /* Media test (diagnostic, see the section before session()): a video file opened in the
  * file browser gets the list of ways to run it. */
-enum { MV_BOTH_FG, MV_VIDEO_FG, MV_AUDIO, MV_DEC_HW, MV_DEC_SW, MV_BOTH_BG, MV_N, MV_TONE, MV_TONE_APLAY, MV_TONE_DEFAULT, MV_TONE_ALL };
+enum { MV_BOTH_FG, MV_VIDEO_FG, MV_AUDIO, MV_SW_FG, MV_DEC_HW, MV_DEC_SW, MV_BOTH_BG, MV_N, MV_TONE, MV_TONE_APLAY, MV_TONE_DEFAULT, MV_TONE_ALL };
 static const char *const mv_items[MV_N] = {
     "Video and sound, overlay plane", "Video only, overlay plane", "Sound only",
+    "Software decode, video and sound",
     "Decode speed, hardware, no picture", "Decode speed, software, no picture",
     "Video and sound, main plane" };
 static char g_mv_path[640], g_mv_title[40] = "Video";
@@ -315,7 +316,8 @@ static struct list media_list = { "Media test", 6, 0, media_items };
 static int media_run(int variant);
 static void media_info(void);
 static int video_supported(const char *name) {
-    return has_ext(name, ".mp4") || has_ext(name, ".m4v") || has_ext(name, ".mov");
+    return has_ext(name, ".mp4") || has_ext(name, ".m4v") || has_ext(name, ".mov") || has_ext(name, ".avi") ||
+           has_ext(name, ".h264") || has_ext(name, ".264");
 }
 
 static char g_imgs[MAX_IMAGES][128];
@@ -1417,18 +1419,32 @@ static int media_write_tone(const char *path) {
     return ok ? 0 : -1;
 }
 
+/* output of a short shell command into out (always NUL-terminated) */
+static void media_capture(const char *cmd, char *out, size_t cap) {
+    FILE *fp = popen(cmd, "r");
+    size_t n = 0;
+    if (fp) { n = fread(out, 1, cap - 1, fp); pclose(fp); }
+    out[n] = 0;
+}
+
 static int media_run(int variant) {
     static int reg_ms = -1;
-    static const char *const slugs[] = { "media_av_overlay", "media_v_overlay", "media_audio", "media_dec_hw", "media_dec_sw", "media_av_main", "", "media_tone", "media_tone_aplay", "media_tone_default", "media_tone_all" };
-    static const char VDEC[] = "filesrc location=\"$HB_F\" ! qtdemux name=d d.video_00 ! queue ! ";
-    static const char ADEC[] = "d.audio_00 ! queue ! ffdec_aac ! audioconvert ! audioresample ! alsasink device=$HB_ADEV";
+    static const char *const slugs[] = { "media_av_overlay", "media_v_overlay", "media_audio", "media_av_sw_overlay", "media_dec_hw", "media_dec_sw", "media_av_main", "", "media_tone", "media_tone_aplay", "media_tone_default", "media_tone_all" };
+    /* By container. MP4/MOV: qtdemux, which hands H.264 over in the MP4 layout (length
+     * prefixed, "avc"). AVI: the stock avidemux, where H.264 is in the byte-stream layout
+     * (start codes), as the decoder gets it from the stock software; sound there is MP3.
+     * .h264/.264: a raw byte stream straight into the decoder, no sound. */
+    int is_avi = has_ext(g_mv_path, ".avi"), is_raw = has_ext(g_mv_path, ".h264") || has_ext(g_mv_path, ".264");
+    char VDEC[200], ADEC[200];
+    static char irq0[400], irq1[400], kmsg[3000], speed[200];
     static const char *const tlabel[] = { "Tone, media output, GStreamer", "Tone, media output, aplay", "Tone, default output, aplay", "Tone on each output in turn" };
     int tone = variant >= MV_TONE;
     const char *label = tone ? tlabel[variant - MV_TONE] : mv_items[variant];
     const char *how = "ended by itself";
     const char *tmp = media_tmp();
-    char pipe_[700], cmd[1500], logp[64], tonep[64], hdr[1800], *raw;
-    int plane = (variant == MV_BOTH_FG || variant == MV_VIDEO_FG) ? 17 : variant == MV_BOTH_BG ? 16 : 0;
+    char pipe_[700], cmd[1500], logp[64], tonep[64], hdr[3200], *raw;
+    int plane = (variant == MV_BOTH_FG || variant == MV_VIDEO_FG || variant == MV_SW_FG) ? 17 : variant == MV_BOTH_BG ? 16 : 0;
+    int with_sound = !is_raw && variant != MV_VIDEO_FG;
     int status = 0, stopping = 0, done = 0, hl;
     long t0, t_stop = 0, last_draw = 0, ms;
     size_t len = 0, cap = TEXT_MAX;
@@ -1444,13 +1460,24 @@ static int media_run(int variant) {
         else if (variant == MV_TONE_DEFAULT) snprintf(pipe_, sizeof(pipe_), "aplay %s", tonep);
         else snprintf(pipe_, sizeof(pipe_),        /* every playback stream of both cards, 3 s each */
                       "for d in 0,0 0,1 0,2 0,3 0,4 1,1 1,2; do echo \"== output plughw:$d\"; aplay -D plughw:$d %s; echo \"exit code $?\"; done", tonep);
-    } else if (plane) {
-        snprintf(pipe_, sizeof(pipe_), "%svpudec ! mfw_v4lsink device=/dev/video%d%s%s", VDEC, plane,
-                 variant == MV_VIDEO_FG ? "" : " ", variant == MV_VIDEO_FG ? "" : ADEC);
-    } else if (variant == MV_AUDIO) {
-        snprintf(pipe_, sizeof(pipe_), "filesrc location=\"$HB_F\" ! qtdemux name=d %s", ADEC);
     } else {
-        snprintf(pipe_, sizeof(pipe_), "%s%s ! fakesink sync=false silent=true", VDEC, variant == MV_DEC_HW ? "vpudec" : "ffdec_h264");
+        /* a raw stream carries no caps, and a bare "video/x-h264" filter is refused ("Filter
+         * caps do not completely specify the output format"); with size and frame rate it
+         * is accepted (emulator). The values are nominal: the decoder takes the real size
+         * from the stream, and the frame rate only paces the display (25 per second). */
+        if (is_raw) snprintf(VDEC, sizeof(VDEC), "filesrc location=\"$HB_F\" ! \"video/x-h264,width=854,height=480,framerate=(fraction)25/1\" ! ");
+        else snprintf(VDEC, sizeof(VDEC), "filesrc location=\"$HB_F\" ! %s name=d d.video_00 ! queue ! ", is_avi ? "avidemux" : "qtdemux");
+        snprintf(ADEC, sizeof(ADEC), "d.audio_00 ! queue ! %s ! audioconvert ! audioresample ! alsasink device=$HB_ADEV", is_avi ? "ffdec_mp3" : "ffdec_aac");
+        if (plane) {
+            snprintf(pipe_, sizeof(pipe_), "%s%s ! mfw_v4lsink device=/dev/video%d%s%s", VDEC, variant == MV_SW_FG ? "ffdec_h264" : "vpudec", plane,
+                     with_sound ? " " : "", with_sound ? ADEC : "");
+        } else if (variant == MV_AUDIO) {
+            if (is_raw) snprintf(pipe_, sizeof(pipe_), "filesrc location=\"$HB_F\" ! fakesink");       /* no sound in a raw stream */
+            else snprintf(pipe_, sizeof(pipe_), "filesrc location=\"$HB_F\" ! %s name=d %s", is_avi ? "avidemux" : "qtdemux", ADEC);
+        } else {
+            /* fakesink reports every buffer (-v prints it): frames and media time are counted from that */
+            snprintf(pipe_, sizeof(pipe_), "%s%s ! fakesink sync=false", VDEC, variant == MV_DEC_HW ? "vpudec" : "ffdec_h264");
+        }
     }
     setenv("HB_F", g_mv_path, 1);
     {   /* Sound device. The ALSA "default" of this unit leads to hw:1,1 (the MirrorLink
@@ -1501,6 +1528,7 @@ static int media_run(int variant) {
         overlay_pause(plane == 16);
     }
     logf_("media: %s: %s", label, pipe_);
+    media_capture("grep -i 'vpu\\|ipu' /proc/interrupts 2>&1", irq0, sizeof(irq0));
     t0 = now_ms();
     pid = fork();
     if (pid == 0) {
@@ -1551,6 +1579,29 @@ static int media_run(int variant) {
     }
     ms = now_ms() - t0;
     if (plane) overlay_resume();
+    media_capture("grep -i 'vpu\\|ipu' /proc/interrupts 2>&1", irq1, sizeof(irq1));
+    media_capture("dmesg 2>&1 | tail -n 25", kmsg, sizeof(kmsg));
+    speed[0] = 0;
+    if (variant == MV_DEC_HW || variant == MV_DEC_SW) {        /* frames and media time reached, from fakesink's lines */
+        FILE *lf = fopen(logp, "r");
+        char line[512];
+        long frames = 0;
+        double last = -1;
+        if (lf) {
+            while (fgets(line, sizeof(line), lf)) {
+                const char *t = strstr(line, "timestamp: ");
+                int hh, mm; double ss;
+                if (!strstr(line, "last-message") || !strstr(line, "chain")) continue;
+                frames++;
+                if (t && sscanf(t + 11, "%d:%d:%lf", &hh, &mm, &ss) == 3) last = hh * 3600.0 + mm * 60.0 + ss;
+            }
+            fclose(lf);
+        }
+        if (frames && ms > 0)
+            snprintf(speed, sizeof(speed), "Decoded %ld frames, up to media time %.1f s, in %.1f s: %.1f frames per second, %.2f times real time\n",
+                     frames, last, ms / 1000.0, frames * 1000.0 / ms, last > 0 ? last * 1000.0 / ms : 0.0);
+        else snprintf(speed, sizeof(speed), "Decoded 0 frames\n");
+    }
 
     hl = snprintf(hdr, sizeof(hdr), "Media test: %s\n", label);
     if (!tone) {
@@ -1563,7 +1614,9 @@ static int media_run(int variant) {
         else if (WIFSIGNALED(status)) hl += snprintf(hdr + hl, sizeof(hdr) - hl, ", ended by signal %d", WTERMSIG(status));
     }
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "\nRan for %ld.%ld s (plugin registry prepared in %d ms before that)\n", ms / 1000, ms % 1000 / 100, reg_ms);
+    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "%s", speed);
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Sound device ($HB_ADEV): %s\n", g_mv_adev);
+    if (!tone) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Decoder and display interrupts before:\n%sand after:\n%s", irq0, irq1);
     if (plane) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Video output: /dev/video%d (%s)\n", plane, plane == 17 ? "overlay plane, fb1 left on top" : "main plane, fb1 blanked");
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "%s: %s\n\n--- output ---\n", (tone && variant != MV_TONE) ? "Command" : "Pipeline", pipe_);
     logf_("media: %s: %s, %ld ms, status 0x%x", label, how, ms, status);
@@ -1575,7 +1628,7 @@ static int media_run(int variant) {
     memcpy(raw, hdr, hl); len = hl;
     {   /* the log: all of it if it fits, else its first and last part */
         FILE *fp = fopen(logp, "rb");
-        size_t room = cap - len - 64, half = room / 2;
+        size_t room = cap - len - 64 - sizeof(kmsg) - 64, half = room / 2;
         if (!fp) len += snprintf(raw + len, cap - len, "(no output file: %s)\n", strerror(errno));
         else {
             long total;
@@ -1591,6 +1644,7 @@ static int media_run(int variant) {
             fclose(fp);
         }
     }
+    len += snprintf(raw + len, cap - len, "\n--- kernel log, last 25 lines ---\n%s", kmsg);
     save_report(slugs[variant], raw, len);
     text_set(raw, len);
     free(raw);

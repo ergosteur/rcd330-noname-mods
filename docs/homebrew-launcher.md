@@ -627,7 +627,78 @@ Build: 5.9.9.43 = 5.9.9.41 with this launcher. Compared file by file, the two pa
 differ only in `opt/hb_launcher` and `opt/stdplus.ini`. sha256 of the package
 `dcd7f7b2…745d45`, of the launcher `6ce83b3f…`. Not yet on the unit.
 
-Test files (outside git, `test-media/video/`): H.264 + AAC in MP4, 360p to 1080p,
+### First run of the media test on the unit (build 5.9.9.43, 2026-12-16)
+
+Reports: `test-media/unit-reports/2026-12-16_5.9.9.43/` (outside git). This was also the
+first run of the stripped `libmedia_fixes.so` and `libhb_tap.so` on hardware: the build
+booted, the chord opened the launcher, and media played.
+
+**Sound: confirmed working.**
+
+- "Sound only" on a 60 s MP4 (`qtdemux ! ffdec_aac ! ... ! alsasink device=plughw:0,2`):
+  ran 60.5 s, exit code 0, audible. `gst-launch` started through `/lib/ld-linux.so.3`
+  works on the unit.
+- Which stream is audible depends on the source selected on the unit (reported by the
+  owner): with the radio selected nothing of ours is heard; with **Media selected and no
+  source available** (so that `media_player` is not running) the tone is heard on
+  several outputs, each sounding different. Which outputs, and how, is not yet recorded.
+- "Tone on each output in turn" (`aplay -D plughw:C,D`): accepted (exit code 0) on 0,0
+  0,1 0,2 0,4 1,1 1,2; refused on 0,3 (`SSI_ASRC`) with `pcm_write: Input/output error`.
+  Accepted does not mean routed to the amplifier.
+- At the end of the 60 s run `alsasink` logged `SNDRV_PCM_IOCTL_PREPARE failed (-16):
+  Device or resource busy` during reset; it did not affect playback.
+
+**Video: fails in the hardware decoder, before any display is involved.**
+
+- `vpudec` starts: `plugin 3.0.11`, `wrapper 1.0.35 (Aug 4 2015)`, `vpulib 5.4.23`,
+  `firmware 2.1.9.36350`, product `i.MX6Q/D/S`; it accepts the caps from `qtdemux`
+  (`video/x-h264, stream-format=avc, alignment=au, profile=main, codec_data=...`) and
+  prints `bitstreamMode 1, chromaInterleave 1, mapType 0, tiled2LinearEnable 0`.
+- About 1.0 s later: `vpudec.c:1521 gst_vpudec_chain: Func VPU_DecDecodeBuf failed!! with
+  ret 1`, then `unknown error detect`, `pipeline doesn't want to preroll`, and on shutdown
+  `VPU_DecFlushAll failed!! with ret 1`. Same in "Decode speed, hardware" (no sink at
+  all) and in "Video only, overlay plane", with `test_360p.mp4` (Main profile).
+- With sound in the pipeline (`hi_480p_2M.mp4`, High profile, and `test_360p.mp4`) no
+  error was printed within 5 to 10 s; the pipeline stayed in preroll until stopped by
+  touch. Not explained.
+- `/proc/interrupts` in two "Interrupts and I/O" reports of that session shows
+  `VPU_CODEC_IRQ` at 0. Whether those reports were taken after a decode attempt is not
+  known (5.9.9.44 records the counters around every run).
+- The display handover (`overlay_pause` / `overlay_resume`) was exercised and the session
+  recovered each time; whether a sink can draw is still untested because no frame was
+  ever decoded.
+
+Hypotheses, neither verified: (a) the decoder library does not handle H.264 in the MP4
+layout (length-prefixed NAL units with `codec_data`), which the stock software never
+gives it (CarPlay feeds a byte stream through `libvpu` directly, and the stock MP4 demuxer
+is the unusable one); (b) the VPU never signals completion (interrupt counter 0) and the
+1 s is a timeout.
+
+"Decode speed, software" was stopped by touch after 24 s and that build could not say how
+far it had got.
+
+### Build 5.9.9.44: more routes into the decoder, and numbers
+
+- `.avi` through the stock `avidemux` (H.264 as a byte stream; sound `ffdec_mp3`) and raw
+  `.h264` / `.264` files (`filesrc ! "video/x-h264,width=854,height=480,framerate=25/1" !
+  ...`; a bare `video/x-h264` filter is refused with "Filter caps do not completely
+  specify the output format", `typefind=true` and a `typefind` element decode nothing;
+  tried in the emulator, run `med6`). The values in the filter are nominal.
+- Variant "Software decode, video and sound": `ffdec_h264 ! mfw_v4lsink` on the overlay
+  plane, i.e. the display path without the VPU.
+- Every report: `VPU`/`IPU` lines of `/proc/interrupts` before and after, the last 25
+  kernel log lines, and for the decode-speed entries the frames decoded, the media time
+  reached and the ratio to real time (counted from `fakesink`'s per-buffer lines).
+- Emulator (`med5`): software decode of the 34 s clip from MP4 and from AVI, 1016 frames
+  each, counted correctly; the VPU variants fail as before; "Software decode, video and
+  sound" runs until stopped. Package differs from 5.9.9.43 only in `opt/hb_launcher` and
+  `opt/stdplus.ini`; sha256 `73256128…`, launcher `a4b530a9…`. Not yet on the unit.
+- Diagnostic files for 5.9.9.43 and later (no new build needed): `diag_mpeg4_480p.mp4`
+  (MPEG-4 Simple Profile) and `diag_mjpeg_360p.mov`: a picture from either means the VPU
+  works and hypothesis (a) holds.
+
+Test files (outside git, `test-media/video/`): byte-stream repackagings
+`*_annexb.avi` and `*.h264` of three of the MP4 files (same video data), and H.264 + AAC in MP4, 360p to 1080p,
 130 kbit/s to 12 Mbit/s, Baseline, Main and High profile, 23.976, 25 and 30 fps.
 
 ## Not verified / open
