@@ -804,7 +804,10 @@ def main():
     ap.add_argument("--full", action="store_true",
                     help="full reflash package (default: minimal, only the patched components)")
     ap.add_argument("-o", "--output", help="output .tar path (default: auto-named)")
-    ap.add_argument("--sw-ver", help="4-digit software number shown by the unit (stock 5532), e.g. 5533; "
+    ap.add_argument("--sw-ver", help="software number shown by the unit (the input's own, e.g. 5532 or "
+                                     "5624), as a label of up to 8 letters, digits or '-' (e.g. 5533NA), "
+                                     "or '+' for the input's number plus one, optionally with a suffix "
+                                     "('+NA': 5532 -> 5533NA, 5624 -> 5625NA); "
                                      "sets CUSTM_PQ and CUSTM_MQB in opt/stdplus.ini. "
                                      "Cosmetic label only; default: unchanged")
     ap.add_argument("--ap-ver", help="AP_VER to stamp (default: stock + 1; must differ from "
@@ -885,11 +888,9 @@ def main():
 
     font_ttfs = load_font_ttfs(args.font) if args.font else None
 
-    if args.sw_ver:
-        if not re.fullmatch(r"[0-9A-Za-z-]{1,8}", args.sw_ver):
-            ap.error("--sw-ver must be 1-8 letters, digits or '-', e.g. 5533 or 5533NA")
-        global SW_VER_OVERRIDE
-        SW_VER_OVERRIDE = args.sw_ver
+    if args.sw_ver and not re.fullmatch(r"[0-9A-Za-z-]{1,8}|\+[0-9A-Za-z-]{0,7}", args.sw_ver):
+        ap.error("--sw-ver must be 1-8 letters, digits or '-' (e.g. 5533NA), "
+                 "or '+' with an optional suffix (e.g. +NA) for the input's number plus one")
 
     # Resolve AP_VER once, up front, so it can go in the auto-named filename
     # too -- peek opt/stdplus.ini ourselves rather than letting the builder
@@ -897,6 +898,22 @@ def main():
     # the filename and the stamped AP_VER never disagree.
     with tarfile.open(args.input, "r:*") as tf:
         stdplus_peek = read_member(tf, STDPLUS_MEMBER).decode("latin-1")
+    if args.sw_ver:
+        # "+SUFFIX": the input's own software number plus one, then the suffix
+        # (5532 -> 5533, 5624 -> 5625), so the label follows whichever stock
+        # package is being patched.
+        if args.sw_ver.startswith("+"):
+            m = re.search(r"(?m)^CUSTM_PQ=(\S+)", stdplus_peek)
+            if not m or not m.group(1).isdigit():
+                ap.error("--sw-ver %s: the input's software number (CUSTM_PQ=%s in opt/stdplus.ini) "
+                         "is not a plain number; give the label in full"
+                         % (args.sw_ver, m.group(1) if m else "missing"))
+            stock_sw = m.group(1)
+            args.sw_ver = str(int(stock_sw) + 1).zfill(len(stock_sw)) + args.sw_ver[1:]
+            if len(args.sw_ver) > 8:
+                ap.error("--sw-ver: '%s' is longer than 8 characters" % args.sw_ver)
+        global SW_VER_OVERRIDE
+        SW_VER_OVERRIDE = args.sw_ver
     _, resolved_ap_ver = bump_ap_ver(stdplus_peek, args.ap_ver)
 
     out = args.output

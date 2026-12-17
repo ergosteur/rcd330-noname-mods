@@ -14,7 +14,7 @@ The repository contains a patcher script and the source of the components it add
 | `--rds-below` | RDS station name on a separate line below the frequency |
 | `--album-art` | Cover art on the media page, from the file or from a `folder.jpg` / `cover.jpg` next to it |
 | `--homebrew` | Launcher opened with a key chord: image viewer, file browser, system information |
-| `--sw-ver` | Software number shown on the unit |
+| `--sw-ver` | Software number shown on the unit: a label, or `+` for the input's number plus one with an optional suffix (`+NA`: 5532 becomes 5533NA, 5624 becomes 5625NA) |
 
 ![album art](docs/img/album-art.jpg)
 
@@ -175,7 +175,7 @@ The emulator, and much of what is known about this unit, come from [dmaniaa/rcd3
 The emulator scripts in `tools/emu/` expect a checkout of the fork [ergosteur/rcd330-fw](https://github.com/ergosteur/rcd330-fw), by default at `~/github/rcd330-fw` (`RCD330_FW` overrides the path). The fork is upstream plus two things the scripts depend on and upstream does not have:
 
 - `tools/emu_overlay.sh`, which replaces or adds files in the emulator root filesystem. `tools/emu/capture.sh` calls it on every run.
-- A fix in `hal_gpio_shim` for a crash of `opt/pss` at boot, submitted upstream as [pull request 3](https://github.com/dmaniaa/rcd330-fw/pull/3) and not merged at the time of writing.
+- A fix in `hal_gpio_shim` for a crash of `opt/pss` at boot, submitted upstream as [pull request 3](https://github.com/dmaniaa/rcd330-fw/pull/3). Upstream fixed the crash separately in commit `cc82dfa` (2026-12-16) and the pull request was closed; the fork still carries its own fix.
 
 The patcher, the wizard and the build scripts do not use the emulator.
 

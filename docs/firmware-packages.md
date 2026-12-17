@@ -130,7 +130,9 @@ kernel_update:1  bootloader_update:1  vip_update:1  bt_update:(0 or 1)  middlewa
 [file]:[opt] [etc] [usr] [mirrorlink] [lib/firmware]
 ```
 
-- `bt_update` is **0** for 5314 and 5515 (and 5518), **1** for 5516, 5532, auto210.
+- `bt_update` is **0** for 5314 and 5515, **1** for 5516, 5518 CV v4.2, 5532, 5614, auto210
+  and Škoda 5606 (corrected 2026-12-17: an earlier version of this line listed 5518 under 0;
+  the package's `config.txt` has `bt_update:1`).
   (The BT blob is still present in the tar regardless; this flag gates whether it is
   actually flashed to the BT MCU.)
 - `auto210` matches the full-flash shape too.
@@ -282,3 +284,44 @@ characters or fewer: 5.9.9.28 (`5533NA`, NA end-user), 5.9.9.29 (`5533NA-D`, NA 
 plain `5533`: 5.9.9.23 (NA end-user), 5.9.9.24 (ROW), 5.9.9.27 (NA debug). The
 "SUPERSEDED ... do not use text suffixes" note above is itself unconfirmed until that
 retest.
+
+---
+
+## Cross-reference with the r/RCD_330 wiki firmware list (2026-12-17)
+
+The subreddit wiki's page for the Noname/Visteon units (part numbers `6RD035187A/B/E`) lists
+packages with MD5 hashes for some of them. Packages held on the share, hashed on 2026-12-17:
+
+| Wiki entry | Wiki MD5 | File on the share | MD5 of the file | Match |
+|---|---|---|---|---|
+| 5314 (187B/E) | none given | `std_plus_pss-6.5inch_1014_5314_VW_PQ_GP.tar` | `61c11d9e…` | not checkable |
+| 5515 V2 | none given | `std_plus_pss-6.5inch_180515_5515_v2.tar` | `ce7aefec…` | not checkable |
+| 5516 generic | none given | `std_plus_pss-6.5inch_5516_pq.tar` | `70c1001f…` | not checkable |
+| 5518 V4.2 CV | `db9f0f06d3460daa4c9260ecb01e43cb` | `std_plus_pss-6.5inch_5518_27.06.2019_CV_v4.2.tar` | same | yes |
+| Android Auto (187A) | none given | `std_plus_pss-6.5inch_auto210_VW_PQ_GP.tar` (assumed to be this entry) | `1ca9ca18…` | not checkable |
+| 5532 | `9abf91b22d47f34d7b6d22740a21c57e` | `std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar` | same | yes |
+| 5614 "CarPlay call sound fixed" mod | `649BC14D7D0A12032A8F3DEA6E7775E5` | `NEW_UNTESTED/std_plus_pss-6.5inch_5614_VW_PQ_ROW_CarPlayCallSoundFixed.tar` | same | yes |
+| 5614 German V3 | none given | `NEW_UNTESTED/std_plus_pss-6.5inch_DE_5614_VW_PQ_ROW.tar` | `e9616866…` | not checkable |
+| 5624 | `b2671f3537ff00ae2aa8e039b7a1b724` | `NEW_UNTESTED/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar` | same | yes |
+| Škoda 5606 German CV | `8bbd67b3398a0563d74bb9a8fb124d82` | `NEW_UNTESTED/std_plus_pss-6.5inch_5606_SKODA_DE_CV.tar` | same | yes |
+| Variant conflict fix | none given | `std_plus_pss-6.5inch_VariantConflictByPass.tar` | `bedabf8b…` | not checkable |
+
+Listed on the wiki and not held: 5414 (187A), 5522, 5536, the unmodified generic 5614 (wiki
+MD5 `b25e769dd573dc75349de32ac981dea5`), the other language variants, Škoda Y802 and the
+Bluetooth C210 packages.
+
+Points from the wiki that bear on this project (claims of the wiki, not verified here unless
+stated):
+
+- The wiki suspects that 5624 "might be 5532 renamed". Confirmed:
+  [firmware-5532-vs-5624.md](firmware-5532-vs-5624.md) (only `opt/stdplus.ini` differs).
+- 5536 and 5614 are said to fix a connection problem with wireless CarPlay adapters that plug
+  into the USB port (Carlinkit and similar), and 5614 is said to be newer than 5532/5624. If
+  true, the wired-phone-emulating adapters discussed in
+  [android-auto-carplay.md](android-auto-carplay.md) may be unreliable on 5532. Not checked:
+  what 5614 changes in the App-Connect binaries.
+- The 5614 mod and 5624 both claim a fix for CarPlay call audio on iOS 16 / iPhone 14. Since
+  5624 equals 5532 in every binary, that claim cannot hold for 5624 unless 5532 already had
+  the fix.
+- 5614 has its own VIP image (`5161ab3c3fdb`) and its own `opt/hmi` (table above), so the
+  `--tuner` and `--rds-below` patches would need porting to it; not attempted.

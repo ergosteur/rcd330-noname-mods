@@ -21,3 +21,6 @@
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# Draft pull requests and review notes for upstream projects (not published until posted).
+/drafts/

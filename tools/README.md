@@ -29,7 +29,7 @@ Setting up a build host, the build inputs and the emulator tests are described i
 | `--album-art` | cover art on the media page | full | `patchelf`, built inputs |
 | `--homebrew` | launcher opened with a key chord | full | `patchelf`, built inputs |
 | `--full` | package the whole input with the patched components replaced; without it only the patched components are packaged (`_min` in the file name) | | |
-| `--sw-ver LABEL` | software number shown on the System information screen (stock 5532); up to 8 letters, digits or `-` | | |
+| `--sw-ver LABEL` | software number shown on the System information screen (the input's own number: 5532, 5624, ...); up to 8 letters, digits or `-`. `+` stands for the input's number plus one, with an optional suffix: `+NA` gives 5533NA on 5532 and 5625NA on 5624 | | |
 | `--ap-ver X.X.X.X` | version stamped into the package; default is the stock version plus one | | |
 | `-o FILE` | output path; default is a name derived from the input and the options | | |
 | `--force` | patch despite a byte or size mismatch; unsupported | | |
@@ -82,6 +82,13 @@ python3 rcd330_patcher.py STOCK.tar --tuner --media --ffmpeg-media --rds-below \
     --font Korea_font_patch.tar --album-art --homebrew --full --no-debug-logs \
     --sw-ver 5533NA --ap-ver 5.9.9.41
 ```
+
+## Package comparison
+
+`tools/compare_packages.py A.tar B.tar [--diff NAME] [--list-meta]` compares two update
+packages member by member: regular files by the SHA-256 of their contents, symbolic links
+by target, and metadata (permissions, owner, modification time) separately. It needs only
+Python 3. The firmware version reports in `docs/firmware-reports/` are based on it.
 
 ## Compatibility
 

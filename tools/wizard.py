@@ -486,12 +486,16 @@ def versions(info, sel):
     print("\n  The software number on the unit's system information screen (stock %s) can be"
           % info["sw_ver"])
     print("  changed so you can see on the unit that the patched build is installed.")
-    print("  Up to 8 letters, digits or '-'. It is only a label.")
+    print("  Up to 8 letters, digits or '-'. It is only a label. A '+' means the stock number")
+    print("  plus one, and letters can follow it: '+NA' turns 5532 into 5533NA.")
     while True:
         sw = ask("  Software number, or Enter to leave it", "")
-        if not sw or re.fullmatch(r"[0-9A-Za-z-]{1,8}", sw):
+        if not sw or re.fullmatch(r"[0-9A-Za-z-]{1,8}|\+[0-9A-Za-z-]{0,7}", sw):
             break
-        print("  Up to 8 letters, digits or '-'.")
+        print("  Up to 8 letters, digits or '-', or a '+' with letters after it.")
+    if sw.startswith("+") and (info["sw_ver"] or "").isdigit():
+        sw = str(int(info["sw_ver"]) + 1).zfill(len(info["sw_ver"])) + sw[1:]
+        print("  Software number: %s" % sw)
     return ap, sw
 
 

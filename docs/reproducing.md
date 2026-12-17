@@ -303,7 +303,9 @@ cd ~/github/rcd330-fw && ./tools/build_qemu.sh --arm-only
 
 - It has to be the fork, not upstream `dmaniaa/rcd330-fw`: `tools/emu/capture.sh` calls the
   fork's `tools/emu_overlay.sh` on every run, and the fork carries the `hal_gpio_shim` fix
-  for the `opt/pss` crash (upstream pull request 3, open on 2026-12-16). The fork is not
+  for the `opt/pss` crash (upstream pull request 3, closed unmerged on 2026-12-17: upstream
+  fixed the crash itself in `cc82dfa`, see "Upstream's own fix" below; the fork has not been
+  merged with that commit yet). The fork is not
   vendored or added as a submodule here (decided 2026-12-16: this page is the reference).
   All emulator results up to release v0.1.1 were produced on fork commit `27eb163`
   (`git checkout 27eb163` to reproduce them exactly); `RCD330_FW` points the scripts at a
@@ -579,6 +581,31 @@ makes `emu_overlay.sh` stop on stock firmware):
 |---|---|---|---|---|
 | upstream `ae7adf5` prebuilt (md5 `ae40e7f4...`) | exit 139 (SIGSEGV) | 21, first at 25.9 s | silent from 25.8 s | none |
 | fixed (md5 `4767dd85...`) | alive | 0 | alive to 227 s | plays (312 playtime lines) |
+
+**Upstream's own fix (rcd330-fw `cc82dfa`, 2026-12-16), checked 2026-12-17.** Upstream fixed
+the same crash differently: the 4 KiB buffer became `static const` (pre-filled), the build
+fails on any frame over 1024 bytes (`-Werror=frame-larger-than`), and SIGIO now goes only
+to the SRQ worker thread. No fast path for ordinary opens and no forced out-of-line
+helpers. Tested without merging, by overlaying upstream's new prebuilt (md5 `6554eef1...`,
+20564 bytes) as `opt/lib/libhal_gpio_shim.so` with `EMU_STOCK_PSS=1` (pss under the shim),
+`--fakesink`, the existing QEMU build (submodule `c8dc51c` plus the local change):
+
+| Firmware | SD image | pss at 71 s / 127 s / 187 s | SD playback |
+|---|---|---|---|
+| stock 5624 | `sd_media.img` | alive / alive / alive | "Error: Device" (same with our shim: the image, not the shim) |
+| 5.9.9.45 | `sd_media.img` | alive / alive / alive | "Error: Device" (same cause) |
+| 5.9.9.45 | `sd_all7.img` | alive / alive / alive | plays (336 playtime lines, no error lines) |
+| stock 5624 | `sd_all7.img` | alive / alive / alive (same PID throughout; checks at 71 / 135 / 198 s) | plays `a_mp3.mp3` (499 playtime lines, no error lines; run `upshim5624mp3`) |
+
+Confirmed: pss no longer crashes under upstream's shim and SD playback works, on stock
+5624 (MP3) and on 5.9.9.45. Seen on the stock run and not looked into: `media_player` was
+started 8 times, alternating between the MP3 (played to its end) and a second item dropped
+after 2 playtime lines with no error line (probably the next file, a format stock firmware
+cannot play; not determined). Not
+measured: the keepalive status byte, upstream's SIGIO change in isolation, and the rare
+second status-3 trigger below (3 boots are too few). `sd_media.img` now gives
+"Error: Device" on the Media page with either shim (control run `ourshim1`); it holds the
+`homebrew/` and `video/` test folders, cause not looked into.
 
 `capture.sh --fw` now finds the cache for tars inside rcd330-fw's `original-fw/` (the
 builder names that cache directory without the path hash).
