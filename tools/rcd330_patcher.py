@@ -436,25 +436,33 @@ def _note_patchelf_version(exe):
 
 
 def _patchelf(args, label):
-    """Run patchelf locally if available, else fall back to the build-host
-    SSH host (see project memory -- that's where this project's ARM cross toolchain
-    and patchelf live; this workstation doesn't have patchelf installed)."""
+    """Run patchelf: the local one, or, only when $RCD330_PATCHELF_SSH names an SSH
+    host, a patchelf on that host (the file is copied there and back with scp). There
+    is no implicit remote host: without patchelf and without that variable the patch
+    stops with a message."""
     local = shutil.which("patchelf")
     if local:
         _note_patchelf_version(local)
         subprocess.run([local] + args, check=True)
         return
+    host = os.environ.get("RCD330_PATCHELF_SSH", "").strip()
+    if not host:
+        hint = ("patchelf has no native Windows build: run this patch under WSL, Linux or "
+                "macOS; --tuner, --media, --font and --rds-below work without it"
+                if os.name == "nt" else
+                "install it (apt/dnf/pacman/brew install patchelf), or set "
+                "RCD330_PATCHELF_SSH=<host> to use the patchelf of an SSH host")
+        raise SystemExit("%s: this patch needs the program patchelf, which was not found. %s."
+                         % (label, hint[0].upper() + hint[1:]))
     remote_tmp = "/tmp/rcd330_patchelf_" + os.path.basename(args[-1])
     try:
-        subprocess.run(["scp", "-q", args[-1], "build-host:" + remote_tmp], check=True)
+        subprocess.run(["scp", "-q", args[-1], host + ":" + remote_tmp], check=True)
         remote_args = args[:-1] + [remote_tmp]
-        subprocess.run(["ssh", "build-host", "patchelf"] + remote_args, check=True)
-        subprocess.run(["scp", "-q", "build-host:" + remote_tmp, args[-1]], check=True)
+        subprocess.run(["ssh", host, "patchelf"] + remote_args, check=True)
+        subprocess.run(["scp", "-q", host + ":" + remote_tmp, args[-1]], check=True)
+        subprocess.run(["ssh", host, "rm", "-f", remote_tmp], check=False)
     except (subprocess.CalledProcessError, OSError) as e:
-        raise SystemExit(
-            "%s: patchelf not found locally and the build-host SSH fallback "
-            "failed (%s). Install patchelf (e.g. `sudo dnf install patchelf`) or fix "
-            "SSH access to that host." % (label, e))
+        raise SystemExit("%s: patchelf through RCD330_PATCHELF_SSH=%s failed (%s)." % (label, host, e))
 
 
 def patch_media_player(data: bytes) -> bytes:

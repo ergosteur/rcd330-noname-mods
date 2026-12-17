@@ -266,9 +266,21 @@ Keep the name at 100 characters or fewer: the unit refused 102 and 111.
 
 `--ffmpeg-media` needs **`patchelf`** on the PATH (`dnf install patchelf` /
 `apt install patchelf`; it edits ARM ELF files fine from any host arch). Without it
-the patcher falls back to running patchelf over SSH on a host alias
-`build-host`, which only exists on the original workstation. The plain
+the patch stops with a message. A patchelf on another machine can be used by setting
+`RCD330_PATCHELF_SSH=<ssh host>` (the file is copied there and back with `scp`); the
+original workstation uses its ARM build host that way. Until 2026-12-17 the patcher
+tried that host's alias by itself when no local patchelf was found, which in the public
+copy meant an `scp` to a host called `build-host`; that implicit fallback is removed. The plain
 `--tuner` / `--media` options need only Python 3.
+
+**Native Windows** (tested 2026-12-17, Windows 11 IoT Enterprise LTSC 2024, build
+26100, in a VM; Python 3.13.9 embeddable package from python.org, release zip v0.1.2,
+no other tools): `python tools\rcd330_patcher.py <stock.tar> --tuner --media --rds-below
+--font <font.tar> --full --no-debug-logs --sw-ver 5533NA --ap-ver 5.9.9.90` gives a
+package with sha256 `eee40d92…c39706`, identical to the same command on Linux. The
+options that need `patchelf` (`--ffmpeg-media`, `--album-art`, `--homebrew`) stop with a
+message there, since patchelf has no Windows build. The wizard and the fetch/build
+scripts are not usable on native Windows (bash). WSL: still not tested.
 
 `--ap-ver` must differ from what is installed on the unit. The last version
 used so far is 5.9.9.40 (5.9.9.22 = end-user build without `--tuner`, i.e. stock ROW radio bands;

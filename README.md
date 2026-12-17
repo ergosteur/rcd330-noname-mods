@@ -74,7 +74,7 @@ Flashing firmware can brick the unit. The band plan patch changes the image of t
 
 A full build fetches the inputs, compiles the add-ons and runs the patcher. A build from the release zip runs the patcher on the add-ons shipped in the zip.
 
-WSL is expected to work and has not been tested. Native Windows is not supported by the wizard or the build scripts; `tools/rcd330_patcher.py` alone runs on any platform for `--tuner`, `--media`, `--font` and `--rds-below`.
+Native Windows: `tools/rcd330_patcher.py` alone, with Python 3 and no other tools, was tested on Windows 11 (Python 3.13, release zip v0.1.2) for `--tuner`, `--media`, `--font` and `--rds-below`; the package is identical to the one built on Linux. The patches that need `patchelf` (`--ffmpeg-media`, `--album-art`, `--homebrew`), the wizard and the build scripts are not available on native Windows. WSL is expected to work for those and has not been tested.
 
 ### Tools
 
