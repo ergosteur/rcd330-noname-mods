@@ -217,7 +217,7 @@ kind-8 node. The statement rests on the provider callback having no media case.
 - **In `media_player`, as a URI.** The media shim already interposes
   `gst_discoverer_discover_uri(disc, uri, err)` (`tools/media_fixes_shim.c`,
   `uri_is_alac`), and `media_player` is started fresh per track and runs the discoverer
-  before playback (`re-notes/alac-m4a-fix.md`). The `file://` URI is the full path. This is
+  before playback (`media-formats.md`). The `file://` URI is the full path. This is
   the cheapest "track changed, path = X" signal and needs no new hook.
 - **On VMF, as names.** `opt/media` → hmi, group `0x2a` sub `0x02`, item `0x10`: device
   at byte 1, big-endian file-name and folder-name lengths at 2–5, file name from byte 8,
@@ -423,5 +423,5 @@ mistake breaks every screen.
 - Bluetooth audio (AVRCP cover art), CarPlay / Android Auto: out of scope.
 
 Related: `homebrew-launcher.md` (fb overlay, hmi `DT_NEEDED` precedent),
-`re-notes/alac-m4a-fix.md` (discoverer interposer), `re-notes/m4a-aac-ogg-decode-fix.md`
+`media-formats.md` (discoverer interposer), `media-formats.md`
 (drop-in demuxers), `re-notes/rds-and-media.md`.

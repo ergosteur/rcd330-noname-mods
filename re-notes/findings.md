@@ -408,7 +408,7 @@ The owner flashed the patched packages to his `5532` unit. Results:
   codecs exist (mp3/etc. play), so the m4a-specific failure is a decode-*routing*
   problem for the MP4 family, which is what to chase next. Also found: **WavPack `.wv`
   does not enumerate at all** (no `wavpackdec`/demuxer role in `race_mp_config.xml`) —
-  it is unsupported; `media-formats-table.md` corrected.
+  it is unsupported; `media-formats.md` corrected.
 - **Next step (no hardware needed):** statically RE how `media_player` builds its
   pipeline for an `.m4a` and check `race_mp_config.xml` routing, to find why
   `aiurdemux`/`aacdec` bails on these specific files.

@@ -203,4 +203,4 @@ Corrections to the feasibility study:
 - Ogg and WMA embedded pictures; Exif orientation of cover pictures (ignored).
 
 Related: `re-notes/album-art-feasibility.md`, `homebrew-launcher.md` (the other
-`DT_NEEDED` on hmi), `re-notes/alac-m4a-fix.md` (discoverer wrapper in `libmedia_fixes.so`).
+`DT_NEEDED` on hmi), `media-formats.md` (discoverer wrapper in `libmedia_fixes.so`).

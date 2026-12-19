@@ -219,7 +219,7 @@ Purpose: get facts about the real unit without a serial console.
   and copied in one go.
 - **USB only** (`/dev/sd*`, FAT), never the SD slot: files written to the SD card by
   earlier debug builds made it unreadable for the unit once
-  ([`media-decode-debugging.md`](media-decode-debugging.md)). `HB_ENV_ANY=1` also accepts
+  ([`media-formats.md`](media-formats.md)). `HB_ENV_ANY=1` also accepts
   the SD card; that is for the emulator, which has no USB drive.
 - **What.** Firmware ini, kernel version and command line, CPU, memory (`free`,
   `meminfo`, `vmstat`, `zoneinfo`, `slabinfo`), mounts, `df`, `du` of the top-level
@@ -735,7 +735,7 @@ and neither the software-decode variant nor the decode-speed entries.
 The unit has nothing that converts the MP4 layout to a byte stream: no `h264parse`
 (`/usr/lib/gstreamer-0.10` and `/opt/gstplugins` listed from the unit dump), and
 Freescale's own MP4 demuxer `aiurdemux` does not work in this firmware
-([`m4a-aac-ogg-decode-fix.md`](m4a-aac-ogg-decode-fix.md)). The launcher therefore
+([`media-formats.md`](media-formats.md)). The launcher therefore
 converts (`tools/homebrew/hb_mp4.h`):
 
 - `mp4_probe()` reads `moov` and takes the first video track whose sample description

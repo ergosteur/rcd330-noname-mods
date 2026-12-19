@@ -463,7 +463,7 @@ static void force_race_logs(void)
  */
 /* ---- 5. ALAC-in-M4A -------------------------------------------------------
  * media_player cannot play Apple Lossless for two independent reasons
- * (re-notes/alac-m4a-fix.md):
+ * (re-notes/media-formats.md):
  *   a) its GstDiscoverer pre-scan autoplugs Freescale aiurdemux (highest rank)
  *      for MP4, whose parser errors out on ALAC -> discoverer result ERROR ->
  *      media_player gives up before building any playback pipeline;

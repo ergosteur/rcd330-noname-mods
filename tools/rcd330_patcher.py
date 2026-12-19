@@ -390,7 +390,7 @@ LAUNCH_SH_ANCHOR = "export GST_REGISTRY=/tmp/.gstreamer-0.10/registry.arm.bin\n"
 # USB only (block device /dev/sd*), never the SD slot (/dev/mmcblk*): on
 # 2026-12-08 the owner's SD card stopped being readable in the car ("Error:
 # Device") after debug builds had filled its gst_logs folder, and worked again
-# once that folder was deleted. See re-notes/media-decode-debugging.md.
+# once that folder was deleted. See re-notes/media-formats.md.
 USB_LOG_COPY_LOOP = """
 (
   while true; do

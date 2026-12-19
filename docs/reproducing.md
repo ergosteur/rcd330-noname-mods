@@ -146,7 +146,7 @@ information screen (stock `5532`; see `../re-notes/firmware-packages.md`).
 **Debug vs end-user builds.** By default `--ffmpeg-media` produces a *debug* build
 (`…ffmpeg-dbglog…`): GStreamer and stdout/stderr logs for `media_player`, `opt/hmi`
 and `opt/media` are written to `/tmp/gst_logs` and copied to any inserted USB
-stick (never the SD slot, see `../re-notes/media-decode-debugging.md`) — the build to use when something fails in the car. Add `--no-debug-logs` for an
+stick (never the SD slot, see `../re-notes/media-formats.md`) — the build to use when something fails in the car. Add `--no-debug-logs` for an
 *end-user* build (`…ffmpeg…`): same playback fixes, no logging, no log-copy loop,
 and `opt/hmi` stays byte-identical to stock unless `--rds-below` is given (`opt/media` gets only its byte
 patches). The switch inside the shim is the marker file

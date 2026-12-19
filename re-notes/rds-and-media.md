@@ -180,7 +180,7 @@ recoverable by reflashing a stock package. Stock `opt/media` kept alongside as
 > **Superseded 2026-12-08:** ALAC-in-M4A and WMA (under `platform=opensource`) are both
 > fixed in the emulator and shipped in the AP_VER 5.9.9.16 build, awaiting a car test.
 > ALAC needed no `alacdec` role or `media_player` patch — it is handled in the preload
-> shim (`re-notes/alac-m4a-fix.md`). WMA is a config reroute (`re-notes/wma-opensource-fix.md`).
+> shim (`media-formats.md`). WMA is a config reroute (`re-notes/wma-opensource-fix.md`).
 > The text below is kept as history.
 
 ### ALAC — still a follow-up (not in the package above)

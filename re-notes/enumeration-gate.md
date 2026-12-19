@@ -247,7 +247,7 @@ Two ways forward, not yet decided:
 1. **Ship this patch as a validated stopgap** if playback/enumeration working
    matters more than correct M4A tag display right now. Playback itself is
    unaffected (that is `media_player`'s own fix, documented in
-   `re-notes/m4a-aac-ogg-decode-fix.md`, and is independent of this table).
+   `media-formats.md`, and is independent of this table).
 2. **Do one more RE pass**: keep `m4a` at its correct format bit `0x10`, and
    instead find (and widen/fix) whatever specifically excludes bit `0x10` in
    `opt/media`'s aggregate check — the cleaner fix, but the exact mechanism

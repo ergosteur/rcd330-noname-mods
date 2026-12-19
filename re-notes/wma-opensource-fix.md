@@ -5,7 +5,7 @@ does not play on real hardware with the 5.9.9.20/21 builds; cause on hardware no
 investigated (no logs pulled). The owner accepted this: WMA is traded for FLAC, WAV,
 M4A and ALAC, so this is parked, not open work. Everything below describes the
 emulator finding.** First build with the fix: AP_VER
-`5.9.9.15`. Related: `re-notes/m4a-aac-ogg-decode-fix.md` (why the platform flag was
+`5.9.9.15`. Related: `media-formats.md` (why the platform flag was
 flipped in the first place), `re-notes/enumeration-gate.md` (emulator harness).
 
 ## Symptom
@@ -105,7 +105,7 @@ bundled `libgstffmpeg.so` (the player instantiates all three up front).
 
 Reported by the owner on 2026-12-16: WMA does play on the unit, as long as the file has no
 embedded album art. This corrects the earlier record "WMA does not play on hardware"
-(`re-notes/media-formats-table.md`, car result of 2026-12-08), which was obtained with a file
+(`media-formats.md`, car result of 2026-12-08), which was obtained with a file
 that had an embedded picture. The test file that plays is `sample_audioonly.wma`
 (WMA v2, 44.1 kHz stereo, tags present, no picture stream).
 
