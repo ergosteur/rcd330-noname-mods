@@ -14,6 +14,13 @@
  * `hb_launcher --annexb FILE` runs mp4_feed() to stdout, for a pipe into
  * `gst-launch fdsrc ! video/x-h264,... ! vpudec`.
  *
+ * `hb_launcher --avi FILE` writes the same samples as a video-only AVI stream (one
+ * "00dc" chunk per sample, no index), for `fdsrc ! avidemux ! vpudec`. Why: a bare byte
+ * stream reaches the decoder in fdsrc's 4,096-byte pieces, and on the unit 720p and
+ * 1080p then dropped nearly every picture (build 5.9.9.45), while the stock avidemux
+ * hands the decoder one whole frame per buffer with a time stamp and played every
+ * frame. The AVI is only a framing for the pipe: avidemux reads it in order.
+ *
  * Limits: plain MP4 only (sample tables in "moov"; fragmented files have none and are
  * refused), first avc1/avc3 track, no edit lists, no timestamps (the pipeline paces the
  * picture by the frame rate given in its caps, taken from the track here).
@@ -199,9 +206,45 @@ static int mp4_write_all(int fd, const unsigned char *p, size_t n) {
     return 0;
 }
 
-/* The track as a byte stream to out_fd. Returns samples written, -1 on a read or write
- * error (a closed pipe counts: the reader stopped). */
-static long mp4_feed(const char *path, const struct mp4_avc *m, int out_fd) {
+static void mp4_le32(unsigned char *p, uint32_t v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24); }
+
+/* AVI headers for a video-only H.264 stream of this track, up to and including the
+ * "movi" list header: 224 bytes into h. movi_bytes = the chunks that follow. Sizes
+ * above 2 GiB are written as 2 GiB (the reader then stops there). */
+#define MP4_AVI_HDR 224
+static void mp4_avi_header(const struct mp4_avc *m, uint64_t movi_bytes, unsigned char *h) {
+    uint64_t riff = (uint64_t)MP4_AVI_HDR - 8 + movi_bytes, movi = 4 + movi_bytes;
+    uint32_t fps_n = m->fps_n ? m->fps_n : 25, fps_d = m->fps_d ? m->fps_d : 1;
+    memset(h, 0, MP4_AVI_HDR);
+    memcpy(h, "RIFF", 4); mp4_le32(h + 4, riff > 0x7ffffff0u ? 0x7ffffff0u : (uint32_t)riff); memcpy(h + 8, "AVI ", 4);
+    memcpy(h + 12, "LIST", 4); mp4_le32(h + 16, 192); memcpy(h + 20, "hdrl", 4);
+    memcpy(h + 24, "avih", 4); mp4_le32(h + 28, 56);
+    mp4_le32(h + 32, (uint32_t)(1000000ull * fps_d / fps_n));       /* microseconds per frame */
+    mp4_le32(h + 32 + 16, m->nsamples);                             /* total frames */
+    mp4_le32(h + 32 + 24, 1);                                       /* streams */
+    mp4_le32(h + 32 + 28, m->max_size + (uint32_t)m->ps_len);       /* suggested buffer size */
+    mp4_le32(h + 32 + 32, (uint32_t)m->width); mp4_le32(h + 32 + 36, (uint32_t)m->height);
+    memcpy(h + 88, "LIST", 4); mp4_le32(h + 92, 116); memcpy(h + 96, "strl", 4);
+    memcpy(h + 100, "strh", 4); mp4_le32(h + 104, 56);
+    memcpy(h + 108, "vids", 4); memcpy(h + 112, "H264", 4);
+    mp4_le32(h + 108 + 20, fps_d); mp4_le32(h + 108 + 24, fps_n);   /* scale, rate */
+    mp4_le32(h + 108 + 32, m->nsamples);                            /* length */
+    mp4_le32(h + 108 + 36, m->max_size + (uint32_t)m->ps_len);
+    mp4_le32(h + 108 + 40, 0xffffffffu);                            /* quality: default */
+    h[108 + 52] = (unsigned char)m->width; h[108 + 53] = (unsigned char)(m->width >> 8);      /* rcFrame right, bottom */
+    h[108 + 54] = (unsigned char)m->height; h[108 + 55] = (unsigned char)(m->height >> 8);
+    memcpy(h + 164, "strf", 4); mp4_le32(h + 168, 40);
+    mp4_le32(h + 172, 40); mp4_le32(h + 176, (uint32_t)m->width); mp4_le32(h + 180, (uint32_t)m->height);
+    h[184] = 1; h[186] = 24;                                        /* planes, bits per pixel */
+    memcpy(h + 188, "H264", 4); mp4_le32(h + 192, (uint32_t)m->width * (uint32_t)m->height * 3);
+    memcpy(h + 212, "LIST", 4); mp4_le32(h + 216, movi > 0x7ffffff0u ? 0x7ffffff0u : (uint32_t)movi); memcpy(h + 220, "movi", 4);
+}
+
+/* The track to out_fd: as a byte stream (avi = 0), or as a video-only AVI stream with
+ * one chunk per sample (avi = 1; SPS and PPS are put in front of the first sample).
+ * Returns samples written, -1 on a read or write error (a closed pipe counts: the
+ * reader stopped). */
+static long mp4_feed(const char *path, const struct mp4_avc *m, int out_fd, int avi) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     /* length prefixes shorter than a start code need room to grow: 3 extra bytes per NAL
      * unit, at most one unit per (nal_len + 1) bytes */
@@ -210,7 +253,21 @@ static long mp4_feed(const char *path, const struct mp4_avc *m, int out_fd) {
     uint32_t chunk, s = 0, e = 0;
     long written = -1;
     if (fd < 0 || !buf || (ocap && !obuf)) goto out;
-    if (mp4_write_all(out_fd, m->ps, m->ps_len)) goto out;
+    if (avi) {
+        /* chunk sizes are known in advance when a start code is as long as the length
+         * prefix it replaces (3 or 4 bytes, the usual case); otherwise the lists are
+         * declared at their maximum and the stream simply ends earlier */
+        unsigned char h[MP4_AVI_HDR];
+        uint64_t total = 0;
+        uint32_t i;
+        if (ocap) total = 0x7ffffff0u;
+        else for (i = 0; i < m->nsamples; i++) {
+            uint64_t sz = (m->fixed_size ? m->fixed_size : m->sizes[i]) + (i ? 0 : m->ps_len);
+            total += 8 + sz + (sz & 1);
+        }
+        mp4_avi_header(m, total, h);
+        if (mp4_write_all(out_fd, h, sizeof(h))) goto out;
+    } else if (mp4_write_all(out_fd, m->ps, m->ps_len)) goto out;
     for (chunk = 0; chunk < m->nchunks && s < m->nsamples; chunk++) {
         uint64_t off = m->chunk_off[chunk];
         uint32_t k, per;
@@ -230,7 +287,15 @@ static long mp4_feed(const char *path, const struct mp4_avc *m, int out_fd) {
                 else { memcpy(obuf + oo, "\0\0\0\1", 4); memcpy(obuf + oo + 4, buf + o + m->nal_len, nl); oo += 4 + nl; }
                 o += m->nal_len + nl;
             }
-            if (mp4_write_all(out_fd, ocap ? obuf : buf, ocap ? oo : o)) goto out;
+            if (avi) {
+                unsigned char ch[8], pad = 0;
+                size_t n = (ocap ? oo : o) + (s ? 0 : m->ps_len);
+                memcpy(ch, "00dc", 4); mp4_le32(ch + 4, (uint32_t)n);
+                if (mp4_write_all(out_fd, ch, 8)) goto out;
+                if (!s && mp4_write_all(out_fd, m->ps, m->ps_len)) goto out;
+                if (mp4_write_all(out_fd, ocap ? obuf : buf, ocap ? oo : o)) goto out;
+                if ((n & 1) && mp4_write_all(out_fd, &pad, 1)) goto out;
+            } else if (mp4_write_all(out_fd, ocap ? obuf : buf, ocap ? oo : o)) goto out;
         }
     }
     written = (long)s;

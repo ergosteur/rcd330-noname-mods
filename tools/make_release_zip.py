@@ -9,7 +9,8 @@ the fetch/build scripts in docs/reproducing.md). It refuses to run if one is
 missing. The zip holds:
 
     README.md, LICENSE, QUICKSTART.txt
-    tools/        everything except tools/emu (emulator test scripts)
+    tools/        everything except tools/emu (emulator test scripts) and
+                  tools/homebrew/apps/ (optional drive-app build scripts)
     extracted/    the three Debian libraries and the four built files, plus
                   prebuilt.json (their hashes and the hashes of the sources they
                   were built from; tools/wizard.py uses it to see they are current)
@@ -30,7 +31,7 @@ import wizard as W  # noqa: E402  (the list of built files and their sources)
 import rcd330_patcher as P  # noqa: E402
 
 DATE = (2026, 1, 1, 0, 0, 0)
-SKIP_DIRS = {"emu", "__pycache__"}
+SKIP_DIRS = {"emu", "__pycache__", "apps"}   # tools/homebrew/apps/ = optional drive-app build scripts (DOOM, emulators), not firmware-patcher inputs; built from the repo, not the zip
 SKIP_FILES = {"stb_image.h", "stb_truetype.h"}      # fetched again only for a rebuild
 
 QUICKSTART = """RCD330 Noname mods %(ver)s
@@ -79,6 +80,9 @@ def main():
         "art": ([HERE / "albumart/albumart.c"], [P.ALBUMART_SO]),
         "hb": (sorted((HERE / "homebrew").glob("hb_*.[ch]")), [P.HB_TAP_SO, P.HB_LAUNCHER]),
         "debian": ([], [P.QTDEMUX_SO, P.OGGDEMUX_SO, P.LIBOGG_SO]),
+        # prebuilt dropbear for --net-shell. hb_net.sh ships with the rest of tools/;
+        # the launcher already links libjpeg, so no separate JPEG artifact is needed.
+        "net": ([], [P.NET_DROPBEAR]),
     }
     record = {}
     files = {}
@@ -87,7 +91,7 @@ def main():
             if not Path(f).is_file():
                 sys.exit("missing %s: fetch and build first (python3 tools/wizard.py, or "
                          "docs/reproducing.md)" % f)
-        if step != "debian" and W.STEPS[step][3]() and not W.prebuilt_ok(srcs, outs):
+        if step not in ("debian", "net") and W.STEPS[step][3]() and not W.prebuilt_ok(srcs, outs):
             sys.exit("%s is older than its source: rebuild first" % outs[0])
         for f in list(srcs) + list(outs):
             rel = Path(f).relative_to(ROOT).as_posix()

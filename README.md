@@ -15,6 +15,8 @@ The repository contains a patcher script and the source of the components it add
 | `--album-art` | Cover art on the media page, from the file or from a `folder.jpg` / `cover.jpg` next to it |
 | `--homebrew` | Launcher opened with a key chord: image viewer, file browser, system information |
 | `--sw-ver` | Software number shown on the unit: a label, or `+` for the input's number plus one with an optional suffix (`+NA`: 5532 becomes 5533NA, 5624 becomes 5625NA) |
+| `--sw-build` | Appends the last number of `AP_VER` to the software number shown on the unit (`5533NA.46`). At most 10 characters in all. Emulator only so far. |
+| `--no-pause-mute` | Pause no longer mutes and volume 0 no longer pauses (on-screen pause, Bluetooth phone reporting "paused"). Emulator only so far, for the on-screen pause; see `docs/mute-and-pause.md`. |
 
 ![album art](docs/img/album-art.jpg)
 
@@ -113,6 +115,10 @@ The font package contains three fonts, `FZHT_GB18030.ttf`, `VWThesis MQB Light.t
 The hashes are for reference. The patcher does not require them: it verifies the bytes of the components it changes (`vipImage.bin`, `opt/media`, `opt/hmi`), so a stock package of the same build with a different archive hash is accepted. The wizard reports whether a file matches the reference.
 
 The wizard lists every download it is about to make and asks for confirmation once. No fetch script has to be run by hand when the wizard is used. All downloads are pinned by SHA-256. The Debian packages are fetched from archive.debian.org, then snapshot.debian.org, then the `third-party-debian-1` release of this repository, which also holds the matching source packages.
+
+### Prebuilt binaries
+
+The release zip ships a few already-built ARM binaries so a build needs only Python 3 and `patchelf`: the media/album-art/key-tap libraries and the launcher and SSH server built from source here, plus three third-party Debian gstreamer libraries. No firmware and no vendor file is ever shipped, and game ROMs/WADs are always user-supplied. Exactly what is shipped, how it was built, and the third-party provenance are listed in [docs/shipped-binaries.md](docs/shipped-binaries.md).
 
 ## Building
 

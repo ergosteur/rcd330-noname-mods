@@ -1,8 +1,9 @@
 /* hb_launcher: homebrew launcher prototype (key chord -> touch menu on the framebuffer).
  *
  *   hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none]
- *               [--ctl-hide MS] [--once] [--no-memcheck] [--dump DIR] [--probe]
+ *               [--ctl-hide MS] [--no-overlay] [--app] [--once] [--no-memcheck] [--dump DIR] [--probe]
  *   hb_launcher --annexb FILE.mp4      (H.264 track as a byte stream to stdout, hb_mp4.h)
+ *   hb_launcher --avi FILE.mp4         (the same track as a video-only AVI stream, one chunk per frame)
  *
  * A separate process (static, not registered with pwr_agent, so it is not health
  * monitored). It listens on the unix datagram socket /tmp/hb_keys.sock for the key
@@ -13,15 +14,23 @@
  *   - saves the visible screen and draws its own pages straight to /dev/fb0
  *   - takes the touchscreen exclusively (EVIOCGRAB on /dev/event1), so opt/hmi gets no
  *     touches while the session is open; the kernel drops the grab if this process dies
- *   - menu: Files (browse the drives and the system, open pictures and text files),
- *     Image viewer (homebrew/images/ on a USB drive and/or the SD card; previous/next, rotate, zoom and
- *     drag to pan, controls hide after --ctl-hide ms), System info (reports shown on
+ *   - menu (top to bottom): Files (browse the drives and the system, open pictures and
+ *     text files; pictures open in the image viewer from here — previous/next, rotate,
+ *     zoom and drag to pan, controls hide after --ctl-hide ms), Apps (run an executable
+ *     from a drive under homebrew/apps/<name>/, see launch_app and
+ *     docs/running-homebrew-apps.md), Network, Media test, System info (reports shown on
  *     screen and saved to homebrew/reports/ on the card), Environment dump to USB
- *     (runs /opt/hb_envdump.sh --now), Test card
+ *     (runs /opt/hb_envdump.sh --now), Display test card. (No standalone Image viewer
+ *     entry: pictures are opened from Files.)
+ *
+ * --app runs the session straight away (no chord wait) with keys read from /dev/event0
+ *   directly: this is how a copy of the launcher on a drive is run by another launcher's
+ *   app loader, so launcher changes can be tried without reflashing.
  *   - ends on the back button of the menu, on the chord again, when a function key
  *     (--close-keys, default 1,2,3,4,5,10) pressed during the session is released, or
- *     after --idle seconds without a touch (default 60; not while a picture is shown),
- *     then puts the saved screen back and releases the touchscreen. The tuning dial
+ *     after --idle seconds without a touch (default 0 = never; the menu stays up until
+ *     Back or a close key), then puts the saved screen back and releases the touchscreen.
+ *     The tuning dial
  *     (press = code 6) and the volume knob never close it.
  *
  * Screen, touch, text and the stock-look widgets are in hb_ui.h (shared with other
@@ -71,6 +80,11 @@
 #define STBI_NO_PNM
 #define STBI_NO_TGA
 #include "stb_image.h"
+#endif
+
+#ifdef HB_HAVE_JPEGTURBO
+#include <setjmp.h>
+#include <jpeglib.h>
 #endif
 
 #define HB_SOCK "/tmp/hb_keys.sock"
@@ -166,13 +180,81 @@ static int has_ext(const char *name, const char *ext) {
 
 static int image_supported(const char *name) {
     if (has_ext(name, ".bmp")) return 1;
+#if defined(HB_HAVE_JPEGTURBO)
+    if (has_ext(name, ".jpg") || has_ext(name, ".jpeg")) return 1;
+#endif
 #ifdef HB_HAVE_STB
     if (has_ext(name, ".jpg") || has_ext(name, ".jpeg") || has_ext(name, ".png")) return 1;
 #endif
     return 0;
 }
 
+#ifdef HB_HAVE_JPEGTURBO
+/* JPEG via libjpeg-turbo, decoding at a reduced scale (1/2, 1/4, 1/8) so a big camera
+ * photo is never decoded at full resolution: the IDCT work drops with the scale, and the
+ * result is already near the 800x480 screen size, so scale_image has little left to do.
+ * Handles baseline and progressive, any chroma subsampling (unlike the i.MX6 VPU, which
+ * is 4:2:0/4:2:2 only and cannot allocate framebuffers for a 12 MP image). */
+struct hb_jpg_err { struct jpeg_error_mgr pub; jmp_buf jb; };
+static void hb_jpg_exit(j_common_ptr c) { longjmp(((struct hb_jpg_err *)c->err)->jb, 1); }
+static int load_jpeg_turbo(const char *path, struct image *im, char *err, size_t errsz) {
+    FILE *fp = fopen(path, "rb");
+    struct jpeg_decompress_struct cinfo;
+    struct hb_jpg_err jerr;
+    unsigned num = 8;                            /* libjpeg-turbo scales by num/8 */
+    im->rgb = NULL;
+    if (!fp) { snprintf(err, errsz, "%s", strerror(errno)); return -1; }
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = hb_jpg_exit;
+    if (setjmp(jerr.jb)) {                       /* libjpeg fatal error lands here */
+        char m[JMSG_LENGTH_MAX];
+        (*cinfo.err->format_message)((j_common_ptr)&cinfo, m);
+        snprintf(err, errsz, "%s", m);
+        jpeg_destroy_decompress(&cinfo); fclose(fp);
+        free(im->rgb); im->rgb = NULL; return -1;
+    }
+    jpeg_create_decompress(&cinfo);
+    jpeg_stdio_src(&cinfo, fp);
+    jpeg_read_header(&cinfo, TRUE);
+    if ((unsigned long long)cinfo.image_width * cinfo.image_height > MAX_PIXELS) {
+        snprintf(err, errsz, "too large (%ux%u)", cinfo.image_width, cinfo.image_height);
+        jpeg_destroy_decompress(&cinfo); fclose(fp); return -1;
+    }
+    /* Downscale big photos to about 1024 px on the long edge (libjpeg-turbo scales by any
+     * M/8, so this lands close, not just at powers of two): enough for the 800x480 screen
+     * and for the viewer's zoom/pan, without decoding full resolution. Small pictures
+     * (long edge <= 1024) are decoded 1:1 (num = 8). */
+    {
+        unsigned long md = cinfo.image_width > cinfo.image_height ? cinfo.image_width : cinfo.image_height;
+        if (md > 1024) { num = (unsigned)((1024UL * 8 + md / 2) / md); if (num < 1) num = 1; if (num > 8) num = 8; }
+    }
+    cinfo.scale_num = num; cinfo.scale_denom = 8;
+    cinfo.out_color_space = JCS_RGB;             /* 3 bytes/pixel, matches struct image */
+    cinfo.dct_method = JDCT_ISLOW;               /* has the scaled IDCTs for every M/8 (IFAST only 1/2/4/8) */
+    jpeg_start_decompress(&cinfo);
+    if (cinfo.output_components != 3) { snprintf(err, errsz, "unexpected %d components", cinfo.output_components);
+        jpeg_destroy_decompress(&cinfo); fclose(fp); return -1; }
+    if (!image_fits((int)cinfo.output_width, (int)cinfo.output_height, 30, err, errsz)) {
+        jpeg_destroy_decompress(&cinfo); fclose(fp); return -1;
+    }
+    im->w = (int)cinfo.output_width; im->h = (int)cinfo.output_height;
+    im->rgb = malloc((size_t)im->w * im->h * 3);
+    if (!im->rgb) { snprintf(err, errsz, "out of memory"); jpeg_destroy_decompress(&cinfo); fclose(fp); return -1; }
+    while (cinfo.output_scanline < cinfo.output_height) {
+        unsigned char *row = im->rgb + (size_t)cinfo.output_scanline * im->w * 3;
+        jpeg_read_scanlines(&cinfo, &row, 1);
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    fclose(fp);
+    return 0;
+}
+#endif
+
 static int load_image(const char *path, struct image *im, char *err, size_t errsz) {
+#ifdef HB_HAVE_JPEGTURBO
+    if (has_ext(path, ".jpg") || has_ext(path, ".jpeg")) return load_jpeg_turbo(path, im, err, errsz);
+#endif
 #ifdef HB_HAVE_STB
     if (!has_ext(path, ".bmp")) {
         int w, h, n;
@@ -295,10 +377,28 @@ static void drives_scan(void) {
 
 /* ================= pages ================= */
 
-enum { PAGE_MENU, PAGE_VIEWER, PAGE_CARD, PAGE_REPORTS, PAGE_TEXT, PAGE_EXIT, PAGE_FILES, PAGE_MEDIA, PAGE_VPLAY };
+enum { PAGE_MENU, PAGE_VIEWER, PAGE_CARD, PAGE_REPORTS, PAGE_TEXT, PAGE_EXIT, PAGE_FILES, PAGE_MEDIA, PAGE_VPLAY, PAGE_APPS };
 
-static const char *const main_items[] = { "Image viewer", "Files", "System info", "Environment dump to USB", "Test card", "Media test" };
-static struct list main_list = { "Homebrew", 6, 0, main_items };
+static const char *const main_items[] = { "Files", "Apps", "Network (USB Ethernet, SSH)", "Media test",
+    "System info", "Environment dump to USB", "Display test card" };   /* later items go on the menu's second page */
+static char g_main_title[48] = "Homebrew";    /* plus the firmware label and build, set when a session opens */
+static struct list main_list = { g_main_title, 7, 0, main_items };
+
+/* ---- app loader ----
+ * Programs on a drive under homebrew/apps/<name>/: an executable "app" plus an optional
+ * "app.ini" (name=, args=, env=) and the app's own data. Selecting one copies the
+ * executable to tmpfs (media_tmp()/hbapp), runs it as its own process group with the
+ * screen and touchscreen handed over (as media_run hands the overlay to the video sink),
+ * and restores the session when it ends. See docs/running-homebrew-apps.md. */
+#define APP_MAX 64
+static char g_app_name[APP_MAX][48];
+static char g_app_dir[APP_MAX][320];
+static const char *g_app_items[APP_MAX];
+static int g_napp;
+static char g_apps_status[160];
+static struct list app_list = { "Apps", 0, 0, g_app_items };
+static void apps_scan(void);
+static int launch_app(int i);
 
 /* Media test (diagnostic, see the section before session()): a video file opened in the
  * file browser gets the list of ways to run it. */
@@ -312,8 +412,31 @@ static char g_mv_path[640], g_mv_title[40] = "Video";
 static int g_mv_back = PAGE_FILES;            /* page the variants list's back button returns to */
 static char g_mv_adev[48];                    /* sound device of the last run */
 static struct list mv_list = { g_mv_title, MV_N, 0, mv_items };
-static const char *const media_items[] = { "Audio and video info", "Tone, media output, GStreamer", "Tone, media output, aplay",
-    "Tone, default output, aplay", "Tone on each output in turn", "Test variants for the last video" };
+/* Sound output for the media test, chosen in its menu (the fourth row; each tap takes
+ * the next one; it replaces the former "Tone, default output, aplay" row, which is now
+ * the choice "default" followed by a tone row). "automatic" = the first line of homebrew/audio_device on a drive, else
+ * plughw:0,2 (see media_run). The choice lasts until the launcher process
+ * ends; nothing is written to the unit. The streams are the playback streams of the
+ * unit's two sound cards, as in "Tone on each output in turn". */
+static const char *const adev_choices[] = { "", "plughw:1,1", "plughw:0,1", "plughw:0,2", "plughw:0,0", "plughw:0,3", "plughw:0,4", "plughw:1,2", "default" };
+static int g_adev_choice;
+static char g_adev_row[64] = "Sound output: automatic";
+/* Play mode for a video opened in the file browser, chosen in the Media test menu (the
+ * third row; each tap takes the next one; it replaces the former "Tone, media output,
+ * aplay" row). The folder modes run over the video files of the folder the opened file
+ * is in, in the file list's order (see video_play_from). Like the sound output, the
+ * choice lasts until the launcher process ends. */
+enum { PM_ONE, PM_REP1, PM_ALL, PM_REPALL, PM_SHUFFLE, PM_N };
+static const char *const pm_names[PM_N] = { "one file", "repeat one file", "folder", "repeat folder", "shuffle folder" };
+static int g_pm;
+static char g_pm_row[48] = "Play mode: one file";
+static char g_mv_seq[120];                    /* "File 3 of 12, ..." line for the screen before a file starts */
+static int g_mv_end;                          /* how the last media_run ended: 0 by itself, 1 stopped (touch, key, time), 2 killed, 3 not started */
+static long g_mv_ms;                          /* and how long it ran */
+static int g_mv_eos, g_mv_err;                /* its output had gst-launch's "Got EOS" line / a line starting "ERROR: " */
+static int g_mv_noreport;                     /* media_run: do not save a report file */
+static const char *const media_items[] = { "Audio and video info", "Tone, media output, GStreamer", g_pm_row,
+    g_adev_row, "Tone on each output in turn", "Test variants for the last video" };
 static struct list media_list = { "Media test", 6, 0, media_items };
 static int media_run(int variant);
 static void media_info(void);
@@ -476,7 +599,7 @@ static void scan_images(void) {
  * controls hidden a tap only shows them. Zoomed in, a drag pans; at fit size a sideways
  * drag goes to the previous / next picture. */
 
-struct vshm { int ok, w, h, sw, sh, rot; char err[96]; };
+struct vshm { int ok, w, h, sw, sh, rot; long load_ms; char err[96]; };
 static uint8_t *g_zshm;              /* kept copy, sw x sh, 3 bytes per pixel */
 static struct vshm *g_zr;
 static size_t g_zlen;
@@ -513,7 +636,8 @@ static int viewer_load(const char *path) {
         int fd = open("/proc/self/oom_score_adj", O_WRONLY);
         if (fd >= 0) { if (write(fd, "1000", 4) < 0) { /* older kernel */ } close(fd); }
         g_ofd = -1;                 /* a crash in this child must not switch the parent's overlay off */
-        if (load_image(path, &im, r->err, sizeof(r->err)) == 0) {
+        {   long _t0 = now_ms(); int _rc = load_image(path, &im, r->err, sizeof(r->err)); r->load_ms = now_ms() - _t0; if (_rc != 0) _exit(0); }
+        {
             int sw = im.w, sh = im.h;
             if ((unsigned long long)sw * sh > ZPIX_MAX) {
                 double f = sqrt((double)ZPIX_MAX / ((double)sw * sh));
@@ -536,6 +660,7 @@ static int viewer_load(const char *path) {
                  "not enough free memory to decode this picture" : "the decoder crashed (signal %d)",
                  WTERMSIG(status));
     }
+    if (g_zr->ok) logf_("image: decoded in %ld ms -> %dx%d (kept %dx%d)", g_zr->load_ms, g_zr->w, g_zr->h, g_zr->sw, g_zr->sh);
     return g_zr->ok ? 0 : -1;
 }
 
@@ -1131,6 +1256,94 @@ static int files_open_text(const char *path, const char *name, long long size) {
     return PAGE_TEXT;
 }
 
+/* Play the video at entry i of the file list, then go on as the play mode says.
+ *
+ * One file: as before. Repeat one file: the same file again each time it ends. Folder:
+ * the video files of this folder in the list's order, from the opened one to the last.
+ * Repeat folder: the same, starting over after the last. Shuffle folder: the opened file
+ * first, then the others in a random order, and a new random order for each further
+ * round (never the same file twice in a row).
+ *
+ * Each file is one media_run (video and sound on the overlay plane), so the picture is
+ * full screen and a touch stops it; a stop (touch, key, time limit) ends the whole
+ * sequence. A file whose run reports an error, or ends without gst-launch's end-of-stream
+ * line, is skipped; the sequence ends
+ * after three failures in a row or a round without one good file, and repeat one file
+ * ends on its first failure, so a file that cannot be played never loops. If the last
+ * run ended cleanly the file list comes back; if not, its output is shown, and the back
+ * button there leads to the list of test variants for that file.
+ *
+ * Reports: one per file as in a single run, but only for the first 40 files of a
+ * sequence, so that a repeat mode left running does not fill the drive.
+ *
+ * For tests: the first line of homebrew/play_variant on a drive, a number 0..6, replaces
+ * the variant (the MV_ list; 5 = software decode without picture, the one that runs in
+ * the emulator). */
+static int video_play_from(int i) {
+    static int order[FE_MAX];
+    static int seeded;
+    int n = 0, pos = 0, k, fails = 0, good_round = 0, played = 0, ok = 0, variant = MV_BOTH_FG;
+    if (!seeded) { srand((unsigned)time(NULL) ^ (unsigned)now_ms() ^ (unsigned)getpid()); seeded = 1; }
+    for (k = 0; k < g_fn; k++) {
+        if (g_fe[k].dir || g_fe[k].target[0] || !video_supported(g_fe[k].name)) continue;
+        if (k == i) pos = n;
+        order[n++] = k;
+    }
+    if (g_pm == PM_ONE || g_pm == PM_REP1 || !n) { order[0] = i; n = 1; pos = 0; }
+    if (g_pm == PM_SHUFFLE) {
+        k = order[0]; order[0] = order[pos]; order[pos] = k; pos = 0;
+        for (k = n - 1; k > 1; k--) { int j = 1 + rand() % k, t = order[k]; order[k] = order[j]; order[j] = t; }
+    }
+    drives_scan();
+    for (k = 0; k < g_ndrv; k++) {
+        char pv[160], line[8];
+        FILE *fp;
+        snprintf(pv, sizeof(pv), "%s/homebrew/play_variant", g_drv[k].mnt);
+        if (!(fp = fopen(pv, "r"))) continue;
+        if (fgets(line, sizeof(line), fp) && line[0] >= '0' && line[0] < '0' + MV_N) variant = line[0] - '0';
+        fclose(fp);
+        break;
+    }
+    g_mv_back = PAGE_FILES;
+    logf_("files: play mode %s, %d file(s), variant %d", pm_names[g_pm], n, variant);
+    for (;;) {
+        const struct fent *e = &g_fe[order[pos]];
+        int good;
+        snprintf(g_mv_path, sizeof(g_mv_path), "%s/%s", strcmp(g_fpath, "/") ? g_fpath : "", e->name);
+        fit_label(g_mv_title, sizeof(g_mv_title), e->name, F_TITLE, 560);
+        mv_list.top = 0;
+        if (g_pm == PM_ONE) g_mv_seq[0] = 0;
+        else if (g_pm == PM_REP1) snprintf(g_mv_seq, sizeof(g_mv_seq), "Play mode: %s, time %d.", pm_names[g_pm], played + 1);
+        else snprintf(g_mv_seq, sizeof(g_mv_seq), "Play mode: %s, file %d of %d.", pm_names[g_pm], pos + 1, n);
+        g_mv_noreport = played >= 40;
+        logf_("files: play %s", g_mv_path);
+        ok = media_run(variant);
+        played++;
+        if (g_mv_end) break;                                            /* stopped, killed or not started */
+        good = ok && g_mv_eos;
+        if (good) { fails = 0; good_round = 1; } else { fails++; logf_("files: %s did not play (%ld ms%s), %d in a row", e->name, g_mv_ms, g_mv_err ? ", error" : ", no end of stream", fails); }
+        if (g_pm == PM_ONE) break;
+        if (g_pm == PM_REP1) { if (!good) break; continue; }
+        if (fails >= 3) break;
+        if (++pos >= n) {
+            if (g_pm == PM_ALL || !good_round) break;
+            pos = 0; good_round = 0;
+            if (g_pm == PM_SHUFFLE && n > 1) {
+                int last = order[n - 1];
+                for (k = n - 1; k > 0; k--) { int j = rand() % (k + 1), t = order[k]; order[k] = order[j]; order[j] = t; }
+                if (order[0] == last) { int j = 1 + rand() % (n - 1); order[0] = order[j]; order[j] = last; }
+            }
+        }
+    }
+    logf_("files: sequence over after %d run(s), last %s", played, g_mv_end ? "stopped" : ok ? "ended cleanly" : "failed");
+    g_mv_seq[0] = 0; g_mv_noreport = 0;
+    /* a stop that was asked for leads back to the list also when the program was ended by
+     * the signal itself (a touch in its first moments, before it handles the signal) */
+    if (ok || (g_mv_end == 1 && !g_mv_err)) return PAGE_FILES;
+    g_txt_back = PAGE_VPLAY;
+    return PAGE_TEXT;
+}
+
 static int files_tap(int x, int y) {
     int hit = hit_buttons(x, y), i;
     char p[640];
@@ -1179,19 +1392,7 @@ static int files_tap(int x, int y) {
         logf_("files: viewer on %s, %d picture(s), starting at %d", g_fpath, g_nimgs, g_img_idx + 1);
         return PAGE_VIEWER;
     }
-    if (video_supported(g_fe[i].name)) {                                /* media test on this file */
-        snprintf(g_mv_path, sizeof(g_mv_path), "%s", p);
-        fit_label(g_mv_title, sizeof(g_mv_title), g_fe[i].name, F_TITLE, 560);
-        mv_list.top = 0;
-        logf_("files: play %s", p);
-        /* play it straight away (video and sound on the overlay plane). If that ends
-         * cleanly the file list comes back; if not, the output is shown, and its back
-         * button leads to the list of test variants for this file. */
-        g_mv_back = PAGE_FILES;
-        if (media_run(MV_BOTH_FG)) return PAGE_FILES;
-        g_txt_back = PAGE_VPLAY;
-        return PAGE_TEXT;
-    }
+    if (video_supported(g_fe[i].name)) return video_play_from(i);
     return files_open_text(p, g_fe[i].name, g_fe[i].size);
 }
 
@@ -1204,6 +1405,15 @@ static void draw_page(int page) {
     else if (page == PAGE_TEXT) draw_text_page();
     else if (page == PAGE_MEDIA) draw_list(&media_list);
     else if (page == PAGE_VPLAY) draw_list(&mv_list);
+    else if (page == PAGE_APPS) {
+        draw_list(&app_list);
+        if (g_napp == 0) {
+            text(48, 110, F_LIST, C_WHITE, "No apps found.");
+            text(48, 150, F_SMALL, C_GREY, "Put an executable at homebrew/apps/<name>/app on a drive");
+            text(48, 178, F_SMALL, C_GREY, "(optional homebrew/apps/<name>/app.ini: name=, args=, env=).");
+            if (g_apps_status[0]) text(48, 220, F_SMALL, C_GREY, g_apps_status);
+        }
+    }
 }
 
 /* A tap at (x,y) on page: returns the next page. */
@@ -1212,10 +1422,28 @@ static int handle_tap(int page, int x, int y) {
     if (page == PAGE_MENU) {
         hit = list_hit(&main_list, x, y);
         if (hit == HIT_BACK) return PAGE_EXIT;
-        if (hit == 0) { scan_images(); g_img_idx = 0; g_v_loaded = -1; g_v_back = PAGE_MENU; return PAGE_VIEWER; }
-        if (hit == 1) { g_fpath[0] = 0; files_load(); return PAGE_FILES; }
-        if (hit == 2) { report_list.top = 0; return PAGE_REPORTS; }
-        if (hit == 3) {
+        if (hit == 0) { g_fpath[0] = 0; files_load(); return PAGE_FILES; }
+        if (hit == 1) { apps_scan(); app_list.top = 0; return PAGE_APPS; }
+        if (hit == 2) {
+            /* tools/net/hb_net.sh (patcher --net-shell): loads the USB Ethernet driver, sets
+             * an address and starts the SSH server, if a drive has homebrew/net/authorized_keys.
+             * Its output is the page, and is saved as a report. */
+            const char *sc = getenv("HB_NET");
+            char cmd[400];
+            draw_title("Network");
+            draw_back_button();
+            text(48, 100, F_LIST, C_WHITE, "Starting...");
+            text(48, 150, F_SMALL, C_GREY, "Up to half a minute (driver, address, server).");
+            if (g_fbfd >= 0) present();
+            snprintf(cmd, sizeof(cmd), "S=%s; if [ -f $S ]; then sh $S start 2>&1; else echo \"This build has no network script ($S): build with the patcher option --net-shell.\"; fi",
+                     sc ? sc : "/opt/hb_net.sh");
+            run_text("Network", cmd, "network");
+            g_txt_back = PAGE_MENU;
+            return PAGE_TEXT;
+        }
+        if (hit == 3) { media_list.top = 0; return PAGE_MEDIA; }
+        if (hit == 4) { report_list.top = 0; return PAGE_REPORTS; }
+        if (hit == 5) {
             const char *sc = getenv("HB_ENVDUMP");
             char cmd[300];
             draw_title("Environment dump");
@@ -1227,14 +1455,31 @@ static int handle_tap(int page, int x, int y) {
             g_txt_back = PAGE_MENU;
             return PAGE_TEXT;
         }
-        if (hit == 4) return PAGE_CARD;
-        if (hit == 5) { media_list.top = 0; return PAGE_MEDIA; }
+        if (hit == 6) return PAGE_CARD;
         return PAGE_MENU;
+    }
+    if (page == PAGE_APPS) {
+        hit = list_hit(&app_list, x, y);
+        if (hit == HIT_BACK) return PAGE_MENU;
+        if (hit >= 0 && hit < g_napp) return launch_app(hit);
+        return PAGE_APPS;
     }
     if (page == PAGE_MEDIA) {
         hit = list_hit(&media_list, x, y);
         if (hit == HIT_BACK) return PAGE_MENU;
         if (hit == 0) { media_info(); g_txt_back = PAGE_MEDIA; return PAGE_TEXT; }
+        if (hit == 3) {
+            g_adev_choice = (g_adev_choice + 1) % (int)(sizeof(adev_choices) / sizeof(adev_choices[0]));
+            snprintf(g_adev_row, sizeof(g_adev_row), "Sound output: %s", g_adev_choice ? adev_choices[g_adev_choice] : "automatic");
+            logf_("media: sound output set to %s", g_adev_choice ? adev_choices[g_adev_choice] : "automatic");
+            return PAGE_MEDIA;
+        }
+        if (hit == 2) {
+            g_pm = (g_pm + 1) % PM_N;
+            snprintf(g_pm_row, sizeof(g_pm_row), "Play mode: %s", pm_names[g_pm]);
+            logf_("media: play mode set to %s", pm_names[g_pm]);
+            return PAGE_MEDIA;
+        }
         if (hit >= 1 && hit <= 4) {
             static const int v[] = { 0, MV_TONE, MV_TONE_APLAY, MV_TONE_DEFAULT, MV_TONE_ALL };
             media_run(v[hit]); g_txt_back = PAGE_MEDIA; return PAGE_TEXT;
@@ -1280,6 +1525,11 @@ static int handle_tap(int page, int x, int y) {
 /* ================= keys / main ================= */
 
 static int g_sock = -1, g_key_a = 3, g_key_b = 5, g_hold_ms = 2000;
+/* Where key records are read from: the unix socket hb_tap feeds (normal mode), or
+ * /dev/event0 directly (--app mode, when this launcher runs as a child of another and
+ * there is no socket feeder). The record format is the same 16-byte input_event either
+ * way, so keys_read() reads whichever with read(). */
+static int g_key_src = -1, g_app_mode;
 static unsigned g_down;
 static long g_both_since;
 static int g_fired;      /* this chord press has already triggered */
@@ -1298,7 +1548,7 @@ static long g_press_ms[32];          /* when each key went down */
 static void keys_read(void) {
     struct hb_ev ev[4];
     unsigned chord = (1u << g_key_a) | (1u << g_key_b);
-    ssize_t got = recv(g_sock, ev, sizeof(ev), MSG_DONTWAIT);
+    ssize_t got = read(g_key_src, ev, sizeof(ev));      /* g_key_src is non-blocking */
     int i;
     for (i = 0; i < (int)(got / (ssize_t)sizeof(ev[0])); i++) {
         unsigned was = g_down;
@@ -1440,9 +1690,12 @@ static int media_run(int variant) {
      * On the unit (builds 5.9.9.43 and 44) the hardware decoder plays the byte-stream
      * layout and MPEG-4 and MJPEG from MP4/MOV, and fails on H.264 in the MP4 layout. So
      * for H.264 in MP4/MOV the hardware variants get the video from this program itself
-     * (hb_mp4.h: `hb_launcher --annexb FILE | gst-launch fdsrc ! ...`), and qtdemux only
-     * supplies the sound, in a second branch of the same pipeline. The byte stream has no
-     * timestamps: the picture is paced by the track's frame rate, given in the caps. */
+     * (hb_mp4.h: `hb_launcher --avi FILE | gst-launch fdsrc ! avidemux ! ...`), and qtdemux
+     * only supplies the sound, in a second branch of the same pipeline. The video goes
+     * through the pipe as an AVI stream so that the stock avidemux hands the decoder one
+     * whole frame per buffer, stamped from the track's frame rate: a bare byte stream
+     * arrives in 4 KiB pieces, and 720p and 1080p then dropped nearly every picture on
+     * the unit (5.9.9.45). */
     int is_avi = has_ext(g_mv_path, ".avi"), is_raw = has_ext(g_mv_path, ".h264") || has_ext(g_mv_path, ".264");
     char VDEC[200], ADEC[200];
     static char irq0[400], irq1[400], kmsg[3000], speed[200];
@@ -1454,10 +1707,10 @@ static int media_run(int variant) {
     char pipe_[700], cmd[1500], logp[64], tonep[64], hdr[3200], *raw;
     int plane = (variant == MV_BOTH_FG || variant == MV_VIDEO_FG || variant == MV_SW_FG) ? 17 : variant == MV_BOTH_BG ? 16 : 0;
     int with_sound = !is_raw && variant != MV_VIDEO_FG;
-    int feed = 0;                 /* H.264 from MP4 through --annexb */
+    int feed = 0;                 /* H.264 from MP4 through --avi */
     struct mp4_avc mp4;
     char mp4why[160] = "", self[256] = "/opt/hb_launcher";
-    int status = 0, stopping = 0, done = 0, hl;
+    int status = 0, stopping = 0, done = 0, hl, late_stop = 0;
     long t0, t_stop = 0, last_draw = 0, ms;
     size_t len = 0, cap = TEXT_MAX;
     struct stat st;
@@ -1487,8 +1740,7 @@ static int media_run(int variant) {
             if (sl > 0) self[sl] = 0; else snprintf(self, sizeof(self), "/opt/hb_launcher");
             feed = 1;
             if (strcmp(mp4.sound, "mp4a")) with_sound = 0;        /* no sound track, or not AAC */
-            snprintf(VDEC, sizeof(VDEC), "fdsrc ! \"video/x-h264,width=%d,height=%d,framerate=(fraction)%u/%u\" ! ",
-                     mp4.width, mp4.height, mp4.fps_n, mp4.fps_d);
+            snprintf(VDEC, sizeof(VDEC), "fdsrc ! avidemux name=v v.video_00 ! queue ! ");
             snprintf(ADEC, sizeof(ADEC), "filesrc location=\"$HB_F\" ! qtdemux name=d d.audio_00 ! queue ! ffdec_aac ! audioconvert ! audioresample ! alsasink device=$HB_ADEV");
         }
         if (plane) {
@@ -1508,10 +1760,17 @@ static int media_run(int variant) {
          * stream); the stock player is started with "hw:0,2" and opens plughw:0,2, so that
          * is used here. The first line of a file homebrew/audio_device on a drive
          * replaces it, for trying others without a new build. */
+        /* Default 5.9.9.46..52 was plughw:1,1; from the next build it is plughw:0,2 =
+         * ESAI_ASRC, the same ESAI the stock player uses but through the i.MX6 hardware
+         * ASRC (confirmed via /proc/asound/pcm over SSH, 2026-12-19), so any rate is
+         * resampled in hardware. 0,0 is the direct ESAI (dmix path); 1,1 is the MirrorLink
+         * SSI on card 1. The menu "Sound output" row and a homebrew/audio_device file still
+         * override this. */
         char adev[48] = "plughw:0,2", p[160];
         int k;
         drives_scan();
-        for (k = 0; k < g_ndrv; k++) {
+        if (g_adev_choice) snprintf(adev, sizeof(adev), "%s", adev_choices[g_adev_choice]);     /* chosen in the menu: wins over the file */
+        for (k = 0; k < g_ndrv && !g_adev_choice; k++) {
             FILE *fp;
             snprintf(p, sizeof(p), "%s/homebrew/audio_device", g_drv[k].mnt);
             if ((fp = fopen(p, "r"))) {
@@ -1533,6 +1792,7 @@ static int media_run(int variant) {
     draw_back_button();
     text(48, 100, F_LIST, C_WHITE, label);
     text(48, 150, F_SMALL, C_GREY, "Preparing...");
+    if (!tone && g_mv_seq[0]) text(48, 230, F_SMALL, C_GREY, g_mv_seq);
     if (g_fbfd >= 0) present();
     if (reg_ms < 0) {             /* the first GStreamer start scans every plugin: keep that out of the timing */
         long r0 = now_ms();
@@ -1543,7 +1803,7 @@ static int media_run(int variant) {
     }
     if (variant == MV_TONE_ALL) snprintf(cmd, sizeof(cmd), "%s", pipe_);
     else if (tone && variant != MV_TONE) snprintf(cmd, sizeof(cmd), "exec %s", pipe_);
-    else if (feed) snprintf(cmd, sizeof(cmd), "%s \"$HB_SELF\" --annexb \"$HB_F\" | $G -v %s", MEDIA_ENV, pipe_);
+    else if (feed) snprintf(cmd, sizeof(cmd), "%s \"$HB_SELF\" --avi \"$HB_F\" | $G -v %s", MEDIA_ENV, pipe_);
     else snprintf(cmd, sizeof(cmd), "%s exec $G -v %s", MEDIA_ENV, pipe_);
 
     /* the screen during the run */
@@ -1574,7 +1834,13 @@ static int media_run(int variant) {
         poll(pfd, g_tfd >= 0 ? 2 : 1, 100);
         if (pfd[0].revents & POLLIN) keys_read();
         t = (g_tfd >= 0 && (pfd[1].revents & POLLIN)) ? touch_poll(&x, &y) : 0;
-        if (waitpid(pid, &status, WNOHANG) == pid) break;
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            /* a tap read in the same turn as the end of the program still counts as a stop
+             * for a sequence (emulator: the launcher gets little CPU time while a file
+             * decodes, and three taps in a row arrived exactly then) */
+            if (!stopping && ((t & TOUCH_TAP) || g_close_key)) late_stop = 1;
+            break;
+        }
         if (!stopping) {
             const char *why = NULL;
             if (t & TOUCH_TAP) why = "stopped by touch";
@@ -1608,6 +1874,20 @@ static int media_run(int variant) {
         if (kill(-pid, 0) == 0) { kill(-pid, SIGKILL); usleep(200 * 1000); }
     }
     ms = now_ms() - t0;
+    g_mv_ms = ms; g_mv_end = pid < 0 ? 3 : stopping ? stopping : late_stop;
+    {   /* gst-launch 0.10 ends with exit code 0 after a pipeline error too (emulator: a file
+         * of random bytes), so the outcome is read from its output */
+        FILE *lf = fopen(logp, "r");
+        char line[512];
+        g_mv_eos = g_mv_err = 0;
+        if (lf) {
+            while (fgets(line, sizeof(line), lf)) {
+                if (!strncmp(line, "ERROR: ", 7)) g_mv_err = 1;
+                else if (!strncmp(line, "Got EOS from element", 20)) g_mv_eos = 1;
+            }
+            fclose(lf);
+        }
+    }
     if (plane) overlay_resume();
     media_capture("grep -i 'vpu\\|ipu' /proc/interrupts 2>&1", irq1, sizeof(irq1));
     media_capture("dmesg 2>&1 | tail -n 25", kmsg, sizeof(kmsg));
@@ -1638,6 +1918,7 @@ static int media_run(int variant) {
         long long fsz = stat(g_mv_path, &st) ? -1 : (long long)st.st_size;
         hl += snprintf(hdr + hl, sizeof(hdr) - hl, "File: %s (%lld bytes)\n", g_mv_path, fsz);
     }
+    if (!tone && g_mv_seq[0]) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "%s\n", g_mv_seq);
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Result: %s", how);
     if (pid > 0) {
         if (WIFEXITED(status)) hl += snprintf(hdr + hl, sizeof(hdr) - hl, ", exit code %d", WEXITSTATUS(status));
@@ -1645,11 +1926,11 @@ static int media_run(int variant) {
     }
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "\nRan for %ld.%ld s (plugin registry prepared in %d ms before that)\n", ms / 1000, ms % 1000 / 100, reg_ms);
     hl += snprintf(hdr + hl, sizeof(hdr) - hl, "%s", speed);
-    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Sound device ($HB_ADEV): %s\n", g_mv_adev);
+    hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Sound device ($HB_ADEV): %s%s\n", g_mv_adev, g_adev_choice ? " (chosen in the menu)" : "");
     if (!tone) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Decoder and display interrupts before:\n%sand after:\n%s", irq0, irq1);
     if (plane) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Video output: /dev/video%d (%s)\n", plane, plane == 17 ? "overlay plane, fb1 left on top" : "main plane, fb1 blanked");
-    if (feed) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "H.264 from MP4, converted to a byte stream by the launcher: %dx%d, %u/%u frames per second, %u samples, "
-                             "%u-byte lengths, sound track '%s'%s\nVideo source: \"$HB_SELF\" --annexb \"$HB_F\" | (the pipeline, reading it with fdsrc)\n",
+    if (feed) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "H.264 from MP4, converted by the launcher (start codes, one AVI chunk per frame): %dx%d, %u/%u frames per second, %u samples, "
+                             "%u-byte lengths, sound track '%s'%s\nVideo source: \"$HB_SELF\" --avi \"$HB_F\" | (the pipeline, reading it with fdsrc ! avidemux)\n",
                              mp4.width, mp4.height, mp4.fps_n, mp4.fps_d, mp4.nsamples, mp4.nal_len, mp4.sound[0] ? mp4.sound : "none",
                              (mp4.sound[0] && strcmp(mp4.sound, "mp4a")) ? " (not AAC: played without sound)" : "");
     else if (!tone && !is_avi && !is_raw && mp4why[0]) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Not converted (%s): video straight from qtdemux\n", mp4why);
@@ -1681,10 +1962,178 @@ static int media_run(int variant) {
         }
     }
     len += snprintf(raw + len, cap - len, "\n--- kernel log, last 25 lines ---\n%s", kmsg);
-    save_report(slugs[variant], raw, len);
+    if (!g_mv_noreport) save_report(slugs[variant], raw, len);
     text_set(raw, len);
     free(raw);
-    return pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;      /* 1: ran and ended cleanly */
+    return pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 && !g_mv_err;      /* 1: ran and ended cleanly */
+}
+
+/* ================= app loader ================= */
+
+/* One "key = value" line from an ini-style file (the launcher's own small format, as in
+ * homebrew/audio_device and homebrew/net/config). 1 when the key was found. */
+static int app_ini_value(const char *path, const char *key, char *out, size_t outsz) {
+    FILE *fp = fopen(path, "r");
+    char ln[256];
+    size_t kl = strlen(key);
+    int found = 0;
+    out[0] = 0;
+    if (!fp) return 0;
+    while (fgets(ln, sizeof(ln), fp)) {
+        char *p = ln, *e;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '#' || *p == ';' || strncmp(p, key, kl)) continue;
+        p += kl;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p != '=') continue;
+        p++;
+        while (*p == ' ' || *p == '\t') p++;
+        e = p + strcspn(p, "\r\n");
+        while (e > p && (e[-1] == ' ' || e[-1] == '\t')) e--;
+        *e = 0;
+        snprintf(out, outsz, "%s", p);
+        found = 1;
+        break;
+    }
+    fclose(fp);
+    return found;
+}
+
+/* Fill g_app_* from homebrew/apps/<name>/ on each drive (a directory holding an
+ * executable "app"). The label is app.ini's name=, or the directory name. */
+static void apps_scan(void) {
+    int k;
+    g_napp = 0;
+    g_apps_status[0] = 0;
+    drives_scan();
+    for (k = 0; k < g_ndrv && g_napp < APP_MAX; k++) {
+        char dpath[200];
+        DIR *d;
+        struct dirent *e;
+        snprintf(dpath, sizeof(dpath), "%s/homebrew/apps", g_drv[k].mnt);
+        d = opendir(dpath);
+        if (!d) continue;
+        while ((e = readdir(d)) && g_napp < APP_MAX) {
+            char appbin[400], ini[400], nm[48];
+            struct stat st;
+            if (e->d_name[0] == '.') continue;
+            snprintf(appbin, sizeof(appbin), "%s/%s/app", dpath, e->d_name);
+            if (stat(appbin, &st) || !S_ISREG(st.st_mode)) continue;
+            snprintf(g_app_dir[g_napp], sizeof(g_app_dir[0]), "%s/%s", dpath, e->d_name);
+            snprintf(ini, sizeof(ini), "%s/%s/app.ini", dpath, e->d_name);
+            if (!app_ini_value(ini, "name", nm, sizeof(nm)) || !nm[0]) snprintf(nm, sizeof(nm), "%s", e->d_name);
+            snprintf(g_app_name[g_napp], sizeof(g_app_name[0]), "%s  (%s)", nm, g_drv[k].label);   /* drive tag, e.g. "(USB)" */
+            g_app_items[g_napp] = g_app_name[g_napp];
+            g_napp++;
+        }
+        closedir(d);
+    }
+    app_list.n = g_napp;
+    logf_("apps: %d found", g_napp);
+}
+
+/* Run the app at index i: check it is an ARM ELF, copy it to tmpfs and make it runnable,
+ * hand over the touchscreen and the overlay plane, run it as its own process group, and
+ * take the screen back when it ends. A hardware close key (or the chord) ends it. The
+ * result is shown as a text page and saved as a report. Returns the next page. */
+static int launch_app(int i) {
+    const char *tmp = media_tmp();
+    char src[340], dstdir[80], dst[96], ini[340], args[256] = "", env[256] = "", msg[512];
+    unsigned char hdr[20];
+    int fd, machine = 0, is_elf = 0, cp_ok = 0;
+    long t0;
+    pid_t pid;
+    size_t ml;
+
+    if (i < 0 || i >= g_napp) return PAGE_APPS;
+    snprintf(src, sizeof(src), "%s/app", g_app_dir[i]);
+    snprintf(dstdir, sizeof(dstdir), "%s/hbapp", tmp);
+    snprintf(dst, sizeof(dst), "%s/hbapp/app", tmp);
+    snprintf(ini, sizeof(ini), "%s/app.ini", g_app_dir[i]);
+    app_ini_value(ini, "args", args, sizeof(args));
+    app_ini_value(ini, "env", env, sizeof(env));
+    snprintf(g_txt_title, sizeof(g_txt_title), "Apps");
+    g_txt_status[0] = 0;
+    g_txt_back = PAGE_APPS;
+
+    fd = open(src, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { ml = snprintf(msg, sizeof(msg), "Could not open %s:\n%s\n", src, strerror(errno)); text_set(msg, ml); return PAGE_TEXT; }
+    if (read(fd, hdr, sizeof(hdr)) == (ssize_t)sizeof(hdr) && !memcmp(hdr, "\177ELF", 4)) { is_elf = 1; machine = hdr[18] | (hdr[19] << 8); }
+    close(fd);
+    if (!is_elf) { ml = snprintf(msg, sizeof(msg), "%s is not an ELF program.\n", src); text_set(msg, ml); return PAGE_TEXT; }
+    if (machine != 40) {   /* EM_ARM */
+        ml = snprintf(msg, sizeof(msg), "%s is not an ARM program (ELF e_machine=%d).\nIt must be built for this unit: arm-linux, soft-float. See docs/running-homebrew-apps.md.\n", src, machine);
+        text_set(msg, ml); return PAGE_TEXT;
+    }
+
+    mkdir(dstdir, 0755);
+    {
+        int in = open(src, O_RDONLY | O_CLOEXEC), out = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
+        static char buf[65536];
+        ssize_t n;
+        cp_ok = in >= 0 && out >= 0;
+        while (cp_ok && (n = read(in, buf, sizeof(buf))) > 0)
+            if (mp4_write_all(out, (unsigned char *)buf, (size_t)n)) cp_ok = 0;
+        if (in >= 0) close(in);
+        if (out >= 0) close(out);
+    }
+    if (!cp_ok) { ml = snprintf(msg, sizeof(msg), "Could not copy the program to %s:\n%s\n", dst, strerror(errno)); text_set(msg, ml); return PAGE_TEXT; }
+    chmod(dst, 0755);
+
+    draw_title("Apps");
+    draw_back_button();
+    textf(48, 110, F_LIST, C_WHITE, "Starting %s...", g_app_name[i]);
+    text(48, 160, F_SMALL, C_GREY, "Hold PHONE+SETUP together to return here (the home chord).");
+    if (g_fbfd >= 0) present();
+
+    if (g_tfd >= 0) ioctl(g_tfd, EVIOCGRAB, 0);     /* let the app grab the touchscreen */
+    overlay_pause(1);                                /* blank fb1 so the app's fb0 drawing shows (it may take fb1) */
+    logf_("app: launching %s from %s (args=[%s])", g_app_name[i], dst, args);
+    t0 = now_ms();
+    pid = fork();
+    if (pid == 0) {
+        char *av[32], *p = args, *q;
+        int ac = 0;
+        av[ac++] = dst;
+        while (*p && ac < 31) { while (*p == ' ') p++; if (!*p) break; av[ac++] = p; while (*p && *p != ' ') p++; if (*p) *p++ = 0; }
+        av[ac] = NULL;
+        setpgid(0, 0);
+        if (chdir(g_app_dir[i])) { /* data may not be found; run anyway */ }
+        setenv("HB_APPDIR", g_app_dir[i], 1);
+        for (q = env; *q; ) { char *kv; while (*q == ' ') q++; if (!*q) break; kv = q; while (*q && *q != ' ') q++; if (*q) *q++ = 0; putenv(kv); }
+        execv(dst, av);
+        _exit(127);
+    }
+    {
+        int status = 0;
+        long killed = 0;
+        g_close_key = 0; g_fired = 0; g_sess_pressed = 0;
+        if (pid > 0) setpgid(pid, pid);
+        while (pid > 0) {
+            struct pollfd pf = { g_key_src, POLLIN, 0 };
+            if (waitpid(pid, &status, WNOHANG) == pid) break;
+            poll(&pf, 1, 100);
+            if (pf.revents & POLLIN) keys_read();
+            /* only the PHONE+SETUP chord returns home, so an app is free to use the
+             * individual keys itself. Apps that grab /dev/event0 (e.g. DOOM) don't reach
+             * here - the grab blocks our read - so they handle the same chord themselves. */
+            if (!killed && chord_wait() == 0) { kill(-pid, SIGINT); killed = now_ms(); logf_("app: home chord, SIGINT to the group"); }
+            if (killed && now_ms() - killed > 4000) { kill(-pid, SIGKILL); killed = now_ms() + 100000000L; }
+        }
+        if (g_tfd >= 0) ioctl(g_tfd, EVIOCGRAB, 1);
+        overlay_resume();
+        unlink(dst);
+        g_close_key = 0; g_fired = 0; g_sess_pressed = 0;
+        if (pid < 0) ml = snprintf(msg, sizeof(msg), "Could not start %s (fork failed: %s).\n", g_app_name[i], strerror(errno));
+        else if (WIFEXITED(status) && WEXITSTATUS(status) == 127) ml = snprintf(msg, sizeof(msg), "%s could not be run (exit 127).\nThe binary may not be for this unit, or %s may be mounted noexec.\n", g_app_name[i], tmp);
+        else if (WIFEXITED(status)) ml = snprintf(msg, sizeof(msg), "%s ran for %ld s and exited (code %d).\n", g_app_name[i], (now_ms() - t0) / 1000, WEXITSTATUS(status));
+        else if (WIFSIGNALED(status)) ml = snprintf(msg, sizeof(msg), "%s ran for %ld s and was stopped (signal %d).\n", g_app_name[i], (now_ms() - t0) / 1000, WTERMSIG(status));
+        else ml = snprintf(msg, sizeof(msg), "%s ended.\n", g_app_name[i]);
+        logf_("app: %.*s", (int)ml - 1, msg);
+        save_report("app_run", msg, ml);
+        text_set(msg, ml);
+        return PAGE_TEXT;
+    }
 }
 
 static void session(int idle_s) {
@@ -1706,10 +2155,23 @@ static void session(int idle_s) {
     if (fb_open()) return;
     if (touch_open()) logf_("no touchscreen: the session will only end by chord, key or timeout");
     main_list.top = 0;
+    {   /* which build this is, in the title: the software label, and the last number of
+         * AP_VER unless the label already carries it (patcher --sw-build: "5533NA.46") */
+        char ap[32] = "", sw[24] = "";
+        const char *b;
+        ini_value("AP_VER", ap, sizeof(ap));
+        ini_value("CUSTM_PQ", sw, sizeof(sw));
+        if (!strcmp(ap, "?")) ap[0] = 0;
+        if (!strcmp(sw, "?")) sw[0] = 0;
+        b = strrchr(ap, '.');
+        if (sw[0] && (strchr(sw, '.') || !b)) snprintf(g_main_title, sizeof(g_main_title), "Homebrew  %s", sw);
+        else if (sw[0]) snprintf(g_main_title, sizeof(g_main_title), "Homebrew  %s%s", sw, b);
+        else if (ap[0]) snprintf(g_main_title, sizeof(g_main_title), "Homebrew  %s", ap);
+    }
     g_in_session = 1; g_sess_pressed = 0; g_close_key = 0;
     logf_("session open");
     while (page != PAGE_EXIT) {
-        struct pollfd pfd[2] = { { g_sock, POLLIN, 0 }, { g_tfd, POLLIN, 0 } };
+        struct pollfd pfd[2] = { { g_key_src, POLLIN, 0 }, { g_tfd, POLLIN, 0 } };
         int cw, timeout = 40, x, y, t, need = 0;
         if (dirty) { draw_page(page); dirty = 0; last_touch = now_ms(); need = 1; }   /* idle counts from when the page is up */
         /* repaint when the page changed, when hmi flipped buffers or drew over the picture
@@ -1735,7 +2197,7 @@ static void session(int idle_s) {
         }
         if (page == PAGE_VIEWER && viewer_tick()) dirty = 1;
         /* no idle exit while a picture is up: looking at it is not idling */
-        if (!(page == PAGE_VIEWER && g_v_ok) && now_ms() - last_touch > idle_s * 1000L) { why = "idle timeout"; break; }
+        if (idle_s > 0 && !(page == PAGE_VIEWER && g_v_ok) && now_ms() - last_touch > idle_s * 1000L) { why = "idle timeout"; break; }
     }
     g_in_session = 0;
     viewer_free();
@@ -1797,7 +2259,7 @@ static int dump_pages(const char *dir) {
 }
 
 int main(int argc, char **argv) {
-    int idle_s = 60, once = 0, i;
+    int idle_s = 0, once = 0, i;   /* 0 = never time out; the menu stays until Back/close */
     const char *dump = NULL;
     struct sockaddr_un sa;
 
@@ -1815,17 +2277,18 @@ int main(int argc, char **argv) {
             while (*q) { int c = atoi(q); if (c > 0 && c < 32) g_close_mask |= 1u << c; while (*q && *q != ',') q++; if (*q) q++; }
         }
         else if (!strcmp(argv[i], "--no-overlay")) g_no_overlay = 1;
+        else if (!strcmp(argv[i], "--app")) g_app_mode = 1;
         else if (!strcmp(argv[i], "--probe")) return probe_main();
-        else if (!strcmp(argv[i], "--annexb") && i + 1 < argc) {      /* used by the media test, through a pipe */
+        else if ((!strcmp(argv[i], "--annexb") || !strcmp(argv[i], "--avi")) && i + 1 < argc) {      /* used by the media test, through a pipe */
             struct mp4_avc m;
             char why[160];
             long n;
-            if (!mp4_probe(argv[i + 1], &m, why, sizeof(why))) { fprintf(stderr, "annexb: %s: %s\n", argv[i + 1], why); return 2; }
-            n = mp4_feed(argv[i + 1], &m, 1);
-            fprintf(stderr, "annexb: %ld of %u samples written\n", n, m.nsamples);
+            if (!mp4_probe(argv[i + 1], &m, why, sizeof(why))) { fprintf(stderr, "%s: %s: %s\n", argv[i] + 2, argv[i + 1], why); return 2; }
+            n = mp4_feed(argv[i + 1], &m, 1, !strcmp(argv[i], "--avi"));
+            fprintf(stderr, "%s: %ld of %u samples written\n", argv[i] + 2, n, m.nsamples);
             return n < 0;
         }
-        else { fprintf(stderr, "usage: hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none] [--ctl-hide MS] [--no-overlay] [--once] [--no-memcheck] [--dump DIR] [--probe]\n"); return 2; }
+        else { fprintf(stderr, "usage: hb_launcher [--keys A,B] [--hold MS] [--idle S] [--close-keys LIST|none] [--ctl-hide MS] [--no-overlay] [--app] [--once] [--no-memcheck] [--dump DIR] [--probe]\n"); return 2; }
     }
     for (i = 0; i < REPORT_N; i++) report_labels[i] = reports[i].label;
     if (dump) return dump_pages(dump);
@@ -1835,6 +2298,20 @@ int main(int argc, char **argv) {
         draw_card();
         for (end = now_ms() + 6000; now_ms() < end; usleep(200000)) present();
         fb_close(1);
+        return 0;
+    }
+
+    if (g_app_mode) {
+        /* Run as a child of another launcher (the app loader started us): the session is
+         * opened straight away, with keys read from /dev/event0 directly since there is no
+         * socket feeder, and no chord-to-open wait. The session ends by the back button, a
+         * close key or idle, and then this process exits back to the caller. */
+        static const char *const devs[] = { "/dev/event0", "/dev/input/event0" };
+        for (i = 0; i < 2 && g_key_src < 0; i++) g_key_src = open(devs[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (g_key_src < 0) logf_("--app: no %s (%s): keys will not work; touch and the back button still do", devs[0], strerror(errno));
+        logf_("--app: running as a loaded app, keys from /dev/event0");
+        snprintf(g_why, sizeof(g_why), "--app");
+        session(idle_s);
         return 0;
     }
 
@@ -1848,6 +2325,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     chmod(HB_SOCK, 0666);
+    fcntl(g_sock, F_SETFL, O_NONBLOCK);   /* keys_read() uses read() */
+    g_key_src = g_sock;
     logf_("listening, chord keys %d+%d held %d ms, idle exit %d s, close keys 0x%x, images: BMP%s",
           g_key_a, g_key_b, g_hold_ms, idle_s, g_close_mask,
 #ifdef HB_HAVE_STB
@@ -1858,7 +2337,7 @@ int main(int argc, char **argv) {
           );
 
     for (;;) {
-        struct pollfd pfd = { g_sock, POLLIN, 0 };
+        struct pollfd pfd = { g_key_src, POLLIN, 0 };
         int n = poll(&pfd, 1, chord_wait());
         if (n < 0 && errno != EINTR) { logf_("poll: %s", strerror(errno)); return 1; }
         if (n > 0) keys_read();

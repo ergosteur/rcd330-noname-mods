@@ -70,8 +70,33 @@ build (`docs/reproducing.md`, "Baseline"). Only tested on the 5532 base.
 
 ## Key codes and the chord
 
-Codes are platform-dependent. From rcd330-fw's VIP model (`vip_button_code`,
-`qemu/hw/misc/rcd330_vip.c`), **not confirmed on hardware**:
+**Confirmed on the unit (2026-12-18, `hb_inputtest` build 5.9.9.50; see "Input test
+(hb_inputtest) on the unit" below).** The faceplate keypad is on `/dev/event0`. Each
+button press emits the standard evdev triple: `EV_MSC`/`MSC_SCAN` (type 4, code 4,
+value = the scancode), then `EV_KEY` (type 1, code = the keycode, value 1 down / 0 up),
+then `EV_SYN` (type 0). There are exactly six keys — the five faceplate buttons plus the
+tuning-knob push — with `EV_KEY` codes 1..6. The app's guided MAP screen printed the
+mapping directly (e.g. "MAP RADIO = key code 1"). The `EV_KEY` code and the `MSC_SCAN`
+scancode are swizzled (not equal), so both are recorded:
+
+| Button | `EV_KEY` code | raw `MSC_SCAN` value |
+|---|---|---|
+| RADIO | 1 | 2 |
+| MEDIA | 2 | 1 |
+| PHONE | 3 | 0 |
+| APP | 4 | 6 |
+| SETUP | 5 | 5 |
+| TUNE knob PRESS | 6 | 4 |
+
+So the unit uses the PQ assignment (codes 1..6), matching the emulated VIP. Note this
+differs from the earlier guess for APP and SETUP: on the keypad APP is `EV_KEY` code 4
+and SETUP is code 5 (the table below listed APP=4, SETUP=5 for PQ, which is correct;
+the MQB column does not apply to this unit). The rotary-knob *rotation* and the volume
+knob do **not** appear on `/dev/event0` at all — see the input-test section below.
+
+Prior reasoning (kept; the PQ column is now confirmed on hardware, the MQB column is
+untested on this unit). Codes are platform-dependent. From rcd330-fw's VIP model
+(`vip_button_code`, `qemu/hw/misc/rcd330_vip.c`):
 
 | key | PQ | MQB |
 |---|---|---|
@@ -105,9 +130,13 @@ effect, or withholding the keys from hmi.
 ## Session: screen and touch
 
 A session opens when the chord fires and ends on the menu's back button, on the chord
-again, on a function key, or after `--idle` seconds without a touch (default 60, counted
-from when the current page finished drawing; **not while a picture is shown** in the
-viewer, since looking at a picture is not idling).
+again, on a function key, or after `--idle` seconds without a touch. **Since 5.9.9.51 the
+default is `0`, meaning never** (the idle check is guarded by `idle_s > 0`), so the menu
+stays up until Back or a close key; a positive `--idle S` still times out as before,
+counted from when the current page finished drawing and **not while a picture is shown**
+in the viewer, since looking at a picture is not idling. (Before 5.9.9.51 the default was
+60 s. The firmware starts `/opt/hb_launcher` with no arguments, so the new default governs
+on the unit.)
 
 - **Function keys close the session** (owner's decision, 2026-12-16): codes 1, 2, 3, 4,
   5 and 10 (RADIO, MEDIA, PHONE, VOICE, APP, SETUP on both platforms; `--close-keys`
@@ -181,7 +210,26 @@ their sizes are in a table inside hmi (rcd330-fw `docs/assets-and-localization.m
   `/tmp/race/mount/base/0_0` if that list missed it. Where the unit mounts a USB drive
   is not known from the firmware files, hence the mount table. USB reading is **not
   tested**: the emulator has no USB drive.
-- **Image viewer.** Files in `homebrew/images/` on every drive, USB first, sorted by
+
+The menu order, top to bottom, is **Files, Apps, Network, Media test, System info,
+Environment dump to USB, Display test card** (`main_items[]` in `hb_launcher.c`, 7 entries;
+`handle_tap()` dispatches on the row index). Six rows fit a page, so Display test card is
+on the menu's second page. Changed in 5.9.9.51: the standalone **Image viewer** entry was
+removed (pictures are opened from Files, which drives the same viewer), **Test card** was
+renamed **Display test card**, and **Environment dump to USB** moved to second-last. The
+viewer, Files→viewer path and all the other entries are unchanged.
+
+- **Files.** Browse the drives and the system; opens text files on a paged text page and
+  pictures in the image viewer (below). First menu entry; see "build 5.9.9.38" below for
+  what it lists and how it navigates.
+- **Apps.** Runs an executable from a drive under `homebrew/apps/<name>/` (the app loader).
+  Added in 5.9.9.50; see "Build 5.9.9.50: the app loader" below and
+  `running-homebrew-apps.md`.
+- **Network (USB Ethernet, SSH).** Starts the USB-Ethernet driver and the SSH server from
+  a drive's key file; see `usb-ethernet-remote-shell.md`.
+- **Media test.** A diagnostic for a video player and for sound; see "Media test" below.
+- **Image viewer** (opened from Files; the standalone menu entry was removed in 5.9.9.51).
+  Files in `homebrew/images/` on every drive, USB first, sorted by
   name on each; the label shows which drive a picture is from. BMP built in, JPEG and
   PNG through `stb_image.h`. Scaled to fit, aspect kept.
   - *Controls.* Stock-style 51x51 boxes drawn over the picture: back (top right),
@@ -226,8 +274,9 @@ their sizes are in a table inside hmi (rcd330-fw `docs/assets-and-localization.m
 - **Environment dump to USB.** Runs `/opt/hb_envdump.sh --now` and shows what it
   printed (the file name, or "No USB drive found"); since 5.9.9.36 that message is also
   saved as `homebrew/reports/envdump_result_NNN.txt`. See the next section.
-- **Test card.** Colour bars (pixel format), a one-pixel border and corner marks
-  (visible size), gradients (depth), and the geometry the driver reports.
+- **Display test card.** Colour bars (pixel format), a one-pixel border and corner marks
+  (visible size), gradients (depth), and the geometry the driver reports. Last menu entry,
+  on the menu's second page. (Named "Test card" before 5.9.9.51.)
 
 ## Environment dump (`hb_envdump.sh`)
 
@@ -445,7 +494,7 @@ drive).
 | tuning dial pressed | session stays open (code 6 seen, ignored) |
 | tuning dial turned (`ENC TUNE 1` / `-1` to the emulated VIP) | session stays open; **no key record at all reached hmi's key reader** in the emulator, so codes 7 / 8 are not confirmed there |
 | PHONE alone pressed and released | closed (`function key 3`), hmi on its phone page |
-| idle timeout in the menu | closed after 60 s |
+| idle timeout in the menu | closed after 60 s (this run used the pre-5.9.9.51 default of 60 s; since 5.9.9.51 the default is 0 = never) |
 | viewer left alone for 66 s | still showing the picture |
 | chord again | closed |
 | "Environment dump to USB" with no USB drive | message "No USB drive found" |
@@ -568,8 +617,8 @@ kernel log of the unit shows `VPU initialized` and both video devices. The stock
 |---|---|
 | Audio and video info | report: sound cards, PCM streams and their state, video devices, both planes, presence of each pipeline element, `gst-inspect` of `vpudec`, `mfw_v4lsink`, `alsasink` |
 | Tone, media output, GStreamer | `filesrc ! wavparse ! audioconvert ! audioresample ! alsasink device=plughw:0,2` |
-| Tone, media output, aplay | `aplay -D plughw:0,2` |
-| Tone, default output, aplay | `aplay` |
+| Tone, media output, aplay | `aplay -D plughw:0,2` (until 5.9.9.47; from 5.9.9.48 this row is "Play mode", see "Build 5.9.9.48: play modes") |
+| Tone, default output, aplay | `aplay` (until 5.9.9.45; from 5.9.9.46 this row is "Sound output") |
 | Tone on each output in turn | `aplay -D plughw:C,D` for 0,0 0,1 0,2 0,3 0,4 1,1 1,2, three seconds each, current one shown |
 | Test variants for the last video | the list below |
 
@@ -578,7 +627,8 @@ The tone is a generated WAV (440 Hz, 3 s, 44.1 kHz stereo) in `/dev/shm`.
 **Video files.** Tapping an `.mp4`, `.m4v` or `.mov` in the file browser runs the first
 variant at once. If the pipeline ends with exit code 0 the file list returns; otherwise
 its output is shown and the back button leads to the variants. There are no playback
-controls; a touch stops the run.
+controls; a touch stops the run. From 5.9.9.48 what happens after the file ends follows
+the play mode ("Build 5.9.9.48: play modes").
 
 | Variant | Pipeline (after `filesrc ! qtdemux name=d`) |
 |---|---|
@@ -641,7 +691,8 @@ booted, the chord opened the launcher, and media played.
 - Which stream is audible depends on the source selected on the unit (reported by the
   owner): with the radio selected nothing of ours is heard; with **Media selected and no
   source available** (so that `media_player` is not running) the tone is heard on
-  several outputs, each sounding different. Which outputs, and how, is not yet recorded.
+  several outputs, each sounding different. Mapped in the fourth unit run (5.9.9.50):
+  `0,0`/`0,2` main music, `0,3`/`0,4` dead, `0,1`/`1,1`/`1,2` fixed-rate aux (phone/nav).
 - "Tone on each output in turn" (`aplay -D plughw:C,D`): accepted (exit code 0) on 0,0
   0,1 0,2 0,4 1,1 1,2; refused on 0,3 (`SSI_ASRC`) with `pcm_write: Input/output error`.
   Accepted does not mean routed to the amplifier.
@@ -649,6 +700,15 @@ booted, the chord opened the launcher, and media played.
   Device or resource busy` during reset; it did not affect playback.
 
 **Video: fails in the hardware decoder, before any display is involved.**
+
+> **Superseded (2026-12-18).** This is the raw-MP4 route of 5.9.9.43/44, where `vpudec`
+> was handed H.264 in the MP4 AVC layout (length-prefixed NALs + out-of-band `codec_data`)
+> and failed within ~1 s. Hypothesis (a) below — the decoder does not take that layout —
+> was correct. From 5.9.9.46 the launcher repackages H.264-from-MP4 to Annex-B in an AVI
+> container before the decoder, and the 5.9.9.50 unit run plays H.264 (and MPEG-4 and
+> MJPEG) to EOS at full frame rate, 360p through 1080p/12M. See "Fourth run of the media
+> test on the unit (build 5.9.9.50)". The analysis below is kept as the record of the
+> original failure.
 
 - `vpudec` starts: `plugin 3.0.11`, `wrapper 1.0.35 (Aug 4 2015)`, `vpulib 5.4.23`,
   `firmware 2.1.9.36350`, product `i.MX6Q/D/S`; it accepts the caps from `qtdemux`
@@ -800,9 +860,453 @@ package; no hardware decoder there, so the stream goes into `ffdec_h264`):
   restored.
 
 Build `…+Art+HB_5.9.9.45.tar`: differs from 5.9.9.44 only in `opt/hb_launcher` and
-`opt/stdplus.ini`; sha256 `72b32427…`, launcher `52f70fce…`. **Not yet on the unit**:
-whether `vpudec` takes the stream from `fdsrc` as it does from `filesrc`, and whether
-picture and sound stay in step, are open.
+`opt/stdplus.ini`; sha256 `72b32427…`, launcher `52f70fce…`. Run on the unit: see the
+next section (the stream is accepted; 720p and 1080p drop frames; lip sync not
+established).
+
+### Third run of the media test on the unit (build 5.9.9.45, 2026-12-17)
+
+> **Superseded (2026-12-18) for the drop-frames finding.** The "720p and 1080p drop
+> frames" result below was the 5.9.9.45 `--annexb` feed (a formless byte stream through
+> `fdsrc` in 4 KB pieces). The test this section proposed — "the same video as AVI (whole
+> frames) at 720p and 1080p: if that plays at full rate, the feed is the cause" — was run
+> on 5.9.9.50 and the feed **was** the cause: with the 5.9.9.46 frame-aligned AVI feed,
+> 720p plays at 23.98 fps and 1080p at 23.8 fps (8M and 12M), interrupt-per-picture back
+> to ~1.0 (was 3.2–5.4 here). See "Fourth run of the media test on the unit (build
+> 5.9.9.50)". The sound-routing observations further down are refined there too. Kept as
+> the record that pinned the cause to the feed.
+
+Source: nineteen reports (outside git, `test-media/unit-reports-2026-12-17-run3/`),
+twelve "Video and sound, overlay plane", six tone tests and one memory/CPU report, from
+two power cycles (the interrupt counters restart between report 005 and 006). Only the
+logs are evaluated here; what was visible and audible is not recorded in them.
+
+| File | Route | Ended | Frames rendered of | Rate | `VPU_CODEC_IRQ` (`VPU_JPG_IRQ`) |
+|---|---|---|---|---|---|
+| `diag_mjpeg_360p.mov` | `qtdemux` | by itself, 40.0 s | 1000 of 1000 | 24.99 fps | (+1000) |
+| `diag_mpeg4_480p.mp4` | `qtdemux` | by itself, 40.0 s | 1000 of 1000 | 24.99 fps | +1003 |
+| `hi_480p_2M_annexb.avi` | `avidemux` | by itself, 60.0 s | 1439 of 1439 | 23.97 fps | +1445 |
+| `hi_1080p_8M.mp4` (1676x1080) | converted, `fdsrc` | by itself, 60.0 s | 122 of 1439 | 2.0 fps | +4638 |
+| `hi_1080p_12M.mp4` (1676x1080) | converted, `fdsrc` | by itself, 101.0 s | 70 of 1439 | 0.7 fps | +7767 |
+| `hi_720p_8M.mp4` (1116x720) | converted, `fdsrc` | stopped by a key after 8.0 s | 116 | 14.5 fps | +696 |
+
+Confirmed by these logs:
+
+- **`vpudec` takes the converted stream from `fdsrc`** (the open point of 5.9.9.45): the
+  caps are accepted, the decoder starts, decoded pictures reach `mfw_v4lsink`, the
+  pipeline runs to EOS with exit code 0, and the sound branch from the second
+  `filesrc ! qtdemux` runs beside it (`ffdec_aac`, 48 kHz, clock `GstAudioSinkClock`).
+- **At 720p and 1080p the converted route does not keep up.** `basesink` drops nearly
+  every picture as late ("A lot of buffers are being dropped … this computer is too
+  slow", 50 to 56 warnings per run). The 12 Mbit/s file took 101 s for 60 s of video,
+  so there the decode ran below real time; the 8 Mbit/s file ended on time but with
+  122 pictures shown. The first picture took 1.7 s (pipeline `PREROLLED` at 2.3 s).
+- The three routes that hand the decoder whole frames (`qtdemux` for MPEG-4 and MJPEG,
+  `avidemux` for H.264) again played every frame at the file's rate.
+- The decoder interrupt count per picture differs sharply: about 1.0 for the whole-frame
+  routes, 3.2 (1080p 8M), 5.4 (1080p 12M) and about 3.6 (720p 8M) for the converted
+  route; in the second run a raw 480p file through `filesrc` had 1.16.
+- Memory and CPU report: `MemTotal` 432,800 kB, 209,752 kB free, one processor listed in
+  `/proc/cpuinfo` (ARMv7 rev 10, Cortex-A9), load average 2.3 with the unit idle in the
+  launcher.
+
+Not established, and why:
+
+- **No H.264 MP4 at 480p was run**, and no AVI or raw file above 480p, so this run does
+  not separate "the converted feed is slow" from "720p and 1080p are too much for this
+  unit". Hypothesis, not tested: the feed. `fdsrc` delivers the stream in 4,096-byte
+  pieces with no frame boundaries; a 1080p picture at 8 Mbit/s is about 40 kB, so the
+  decoder is started about ten times on an incomplete picture before it has one
+  (`bitstreamMode 1` in the log), which would explain both the interrupt count rising
+  with the bit rate and the lateness. At 480p and 2 Mbit/s a picture is about 12 kB and
+  the cost is small. The test for it is the same video as AVI (whole frames) at 720p and
+  1080p: if that plays at full rate, the feed is the cause.
+- `hi_720p_4M.mp4` did not start (reports 009 to 011): the sound device was busy, see
+  below.
+
+Sound device busy after a stop by key (reports 009 to 011, three tone tests):
+`plughw:0,2` could not be opened ("Device or resource busy") from the moment report 008
+was stopped with a hard key until two minutes later. The kernel log shows a playback
+stream being opened on the media device 7 s after that key press, not by the launcher.
+Hypothesis: the key also reached the unit's own software, which started its player and
+held the device. Stops by touch (reports 001, 005, 012) left the device free. The video
+did not start either in that state, because one failing sink stops the whole pipeline.
+
+Owner's observation (2026-12-17, not from the logs): the dependable set-up for the media
+test is the unit's source set to **AUX input** before the launcher is opened. Once a
+USB drive or SD card has been selected as the source there is no way back to "no
+media source" short of a restart, and the unit's own player then stands between the
+launcher and the sound device. This fits the busy device above. The owner's impression
+is also that with AUX as the source the audible output is `plughw:0,1`, not the default
+`plughw:0,2` (stated as a belief, to be checked with the sound output row of 5.9.9.46;
+in the tone tests `0,1` opened and played to the end in both passes), and that
+`plughw:1,1` (the stream ALSA's `default` leads to) was audible too; and that
+`plughw:0,2` does reach the speakers when the unit is on the media screen with no
+media selected (the set-up of the earlier runs). Reading, not verified: each playback
+stream belongs to a source of the unit's audio routing (`0,2` to media), so what is
+audible follows the selected source. Not established:
+which stream is routed to the speakers for which source, and why.
+
+Tone tests: "Tone on each output in turn" opened and played to the end on `plughw:0,1`,
+`0,3`, `0,4`, `1,1` and `1,2` in the first pass (`0,0` "Invalid argument", `0,2` busy)
+and on all but `0,3` (write error, Input/output error) in the second. Which of them were
+audible is not in the logs.
+
+Harmless, as before: `alsa-reset: pcm prepare error: Device or resource busy` at the end
+of each run, `Wrong display width/height information`, `ERROR: v4l2 capture: slave not
+found!`; new with the converted route: `Unsupport newsegment format 2` (`fdsrc` sends a
+byte-based segment) and "Received buffer without a new-segment. Assuming timestamps
+start from 0", and `VPU iram is less than needed` at 1080p.
+
+### Build 5.9.9.46: frame-aligned feed, sound output choice, build in the title
+
+Not yet on the unit. Changes to the launcher only (`tools/homebrew/hb_launcher.c`,
+`hb_mp4.h`):
+
+- **H.264 from MP4 goes through the pipe as an AVI stream.** `hb_launcher --avi FILE`
+  (`mp4_feed(..., avi = 1)`) writes a video-only AVI: `RIFF/AVI`, `hdrl` with `avih`
+  and one `strl` (`vids`/`H264`, rate/scale = the track's frame rate), then `movi` with
+  one `00dc` chunk per sample (start codes as before, SPS and PPS in front of the first
+  sample), no index. The media test runs
+  `"$HB_SELF" --avi "$HB_F" | gst-launch -v fdsrc ! avidemux name=v v.video_00 ! queue ! vpudec ! mfw_v4lsink …`
+  with the sound branch unchanged. Reason: the hypothesis of the third run (the decoder
+  starved by 4,096-byte pieces); `avidemux` is the route that played every frame on the
+  unit, and it stamps each frame from the frame rate. `--annexb` remains as an option
+  but is no longer used by the menu. Sizes are exact when the length prefix is 3 or 4
+  bytes; the lists are declared as 2 GiB otherwise, and capped at 2 GiB (a longer video
+  track would end there: not handled).
+- **Sound output row in the Media test menu** (fourth row, in place of "Tone, default
+  output, aplay"): each tap takes the next of automatic, `plughw:1,1`, `0,1`, `0,2`,
+  `0,0`, `0,3`, `0,4`, `1,2`, `default`. "automatic" is the first line of
+  `homebrew/audio_device` on a drive, else the default, which is **`plughw:1,1` from
+  this build on** (was `plughw:0,2`; the owner's request after the third run: `0,2` is
+  only audible on the media screen with no media selected, `1,1` and `0,1` with AUX as
+  the source). The choice applies to the
+  tone rows and to every video variant, lasts until the launcher process ends, is
+  written nowhere, and is marked in the report ("chosen in the menu").
+- **Menu title** shows the firmware label and build: `CUSTM_PQ` and the last number of
+  `AP_VER` from `stdplus.ini` ("Homebrew  5533NA.46"; a label that already contains a
+  dot is shown as it is).
+
+Checks:
+
+- Host: for `short_Jhj_480p`, `test_480p`, `hi_480p_2M`, `hi_720p_8M` and
+  `hi_1080p_12M` the AVI output decodes (`ffmpeg`) to exactly the frames of the MP4
+  (MD5 of the decoded video equal), frame count and rate as in the track, RIFF size
+  equal to the file size. The ARM binary under `qemu-arm` writes the same bytes as the
+  host build.
+- Emulator (`tools/emu/ui_media_feed.sh`, runs `feed3` and `feed4`, new launcher on the
+  5.9.9.45 package). `feed3` found a fault: the option test looked at the wrong
+  character and `--avi` wrote the byte stream, which the stock `avidemux` refused ("The
+  stream is of a different type than handled by this element"). Fixed; `feed4`:
+  `hb_launcher --avi short.mp4 | gst-launch fdsrc ! avidemux ! fakesink` delivers 1016
+  buffers for 1016 samples, each with a time stamp and duration (0, 33.3 ms, 66.7 ms …
+  33.83 s) and caps `video/x-h264, variant=itu, framerate=30/1, width=854, height=480`,
+  EOS, exit 0: the stock `avidemux` reads the stream from a pipe and hands on whole
+  frames. With `ffdec_h264` and the sound branch beside it both branches deliver and
+  the pipeline ends with EOS (the frame count from the `-v` output of two sinks is not
+  exact, lines of the two interleave: 1007 counted).
+- Emulator (`tools/emu/ui_media.sh`, run `media46b`, build 5.9.9.46): two taps on the
+  sound output row change its text to `plughw:0,2` and `plughw:0,0`; the next tone
+  report says `Sound device ($HB_ADEV): plughw:0,0 (chosen in the menu)`.
+
+Build `…+Art+HB_5.9.9.46.tar` (baseline options plus `--sw-build`): differs from
+5.9.9.45 only in `opt/hb_launcher` and `opt/stdplus.ini`; sha256 `50f59785…`, launcher
+`323abcb1…`. Emulator run `ver46` (an earlier package of the same build, before the
+default sound output changed): System information shows `Software:5533NA.46`, the
+launcher's title `Homebrew  5533NA.46`. The last change, the default `plughw:1,1`, is
+checked only by the string in the binary.
+
+Not established: whether the frame-aligned feed removes the dropped pictures at 720p
+and 1080p on the unit (no hardware decoder in the emulator), and lip sync. For the unit
+test the card also carries `hi_720p_4M_annexb.avi`, `hi_720p_8M_annexb.avi` and
+`hi_1080p_8M_annexb.avi` (made on the host with `ffmpeg`, same video data as the MP4s,
+MP3 sound): they go through `avidemux` from the file, independent of the launcher's
+converter, and separate "feed" from "resolution".
+
+Full-length files for the unit (2026-12-18, on the test drive as `video/full_*`): the
+five test videos at 480p, complete (27 s to 3 min 33 s, 0.3 to 2.4 Mbit/s), as AVI
+with MP3 sound, and three of them also as the original MP4. The AVI files are the
+route with the best record on the unit (H.264 with start codes through the stock
+`avidemux`). They were made from the launcher's own converter output
+(`hb_mp4.h` built on the host, `--avi`) with the sound added by `ffmpeg -c:v copy`, so
+the header carries the real frame rate (24000/1001, 25/1, 30/1) and one entry per
+frame: the earlier `*_annexb.avi` files written by `ffmpeg` from a raw stream declare
+600 per second with empty entries between frames, and one of the two dropped most
+pictures on the unit. The decoded video of each file is identical to its MP4 (MD5).
+Not yet played on the unit.
+
+### Build 5.9.9.48: play modes
+
+Requested by the owner (2026-12-18): play modes only, no transport controls, and the
+picture stays full screen. Source: `video_play_from()` in
+`tools/homebrew/hb_launcher.c`.
+
+**Play mode row in the Media test menu** (third row, in place of "Tone, media output,
+aplay"; the tone through `aplay` is still part of "Tone on each output in turn"). Each
+tap takes the next mode; the choice lasts until the launcher process ends and is
+written nowhere.
+
+| Mode | After a file ends |
+|---|---|
+| one file | back to the file list (as before) |
+| repeat one file | the same file again |
+| folder | the next video file of the folder, in the file list's order, from the opened file to the last one; then the file list |
+| repeat folder | as "folder", starting over at the first file after the last |
+| shuffle folder | the opened file first, then the other files in a random order; a new random order for each further round, never the same file twice in a row |
+
+"Folder" is the folder of the opened file, its video files only (`.mp4`, `.m4v`,
+`.mov`, `.avi`, `.h264`, `.264`), no subfolders.
+
+**How it runs.** Each file is one run of the existing first variant (video and sound,
+overlay plane), so nothing about the picture changes. Between two files the launcher's
+own screen shows for the time the pipeline needs to end and start, with the line "Play
+mode: …, file N of M." (the same line is in the report). There is no next/previous: a
+touch (or the key chord, or the 20-minute limit of a run) stops the file and ends the
+whole sequence, and the file list returns.
+
+**Files that do not play.** `gst-launch` 0.10 ends with exit code 0 after a pipeline
+error as well (emulator, a file of random bytes: `ERROR: from element …GstQTDemux:d:
+This file is invalid and cannot be played`, `ERROR: pipeline doesn't want to preroll`,
+status 0). The outcome of a run is therefore read from its output: a line starting
+`ERROR: ` marks a failure, the line `Got EOS from element` a file played to its end.
+This also changes the single-file case: a run with an error line now shows its output
+instead of returning to the file list. In a sequence a file with an error, or without
+the end-of-stream line, is skipped. The sequence ends after three such files in a row
+or after a round without one good file, and "repeat one file" ends at its first
+failure, so an unplayable file never loops. If the last run of a sequence failed its
+output is shown, as for a single file.
+
+**Reports.** One per file as before, but only for the first 40 files of a sequence, so
+that a repeat mode left running does not fill the drive.
+
+**Test hook.** The first line of `homebrew/play_variant` on a drive, a digit 0 to 6,
+replaces the variant used for files opened from the file browser (the order of the
+"Test variants" list; 5 = software decode without picture, the one that runs in the
+emulator).
+
+Emulator (`tools/emu/ui_playmodes.sh`, runs `pm1` to `pm4`, new launcher on the
+5.9.9.47 package; card: `video/` with three 4-second clips `a`, `b`, `c` and `bad.mp4`
+of random bytes, `homebrew/play_variant` = 5; each clip decodes in under a second
+there). Order of the runs from the launcher's log, final run `pm4`:
+
+- folder, `a` opened: `a b bad c`, `bad` logged as "did not play (… error)", then the
+  file list.
+- repeat folder, `b` opened: `b bad c a b bad c a …`, 42 runs in 40 s, ended by a
+  touch, file list.
+- shuffle folder, `a` opened: `a c b bad | c a b bad | c a bad b | c bad a b | …`, ten
+  rounds of four, every file once per round, no file twice in a row, ended by a touch.
+- repeat one file on `bad`: one run, output shown. On `a`: 28 runs, ended by a touch.
+- 113 reports on the card = 4 + 40 + 40 + 1 + 28: the limit of 40 per sequence holds.
+
+Faults found by the earlier runs and fixed: `pm1`: the exit code does not show a
+failure (above), and a first version that counted runs under 1.5 s as failures
+rejected the short clips. `pm2`: a touch in the first moments of a run ends
+`gst-launch` by the signal itself ("ended by signal 2"), which led to the output page;
+a stop that was asked for now always returns to the file list. `pm3`: three taps in a
+row were read in the same turn in which the program had already ended (the launcher
+gets little CPU time while a file decodes in the emulator) and were dropped, so the
+sequence went on; such a tap now ends the sequence.
+
+Build `…+NoPM+Art+HB_5.9.9.48.tar` (the 5.9.9.47 options): differs from 5.9.9.47 only
+in `opt/hb_launcher` and `opt/stdplus.ini`; sha256 `7e05d079…`, launcher `2edd031f…`,
+the binary of run `pm4`.
+
+Not established: everything on the unit. In particular the length of the gap between
+two files with the hardware decoder and the sound device (the emulator has neither),
+whether the sound device is free again in time for the next file (a stop by key left
+it busy in the third unit run), and whether the hardware pipeline prints the same
+end-of-stream line when a file ends (the unit reports of the third run do contain
+`Got EOS from element "pipeline0"` for runs that ended by themselves).
+
+## Fourth run of the media test on the unit (build 5.9.9.50, 2026-12-18)
+
+First unit run of the frame-aligned AVI feed (the 5.9.9.46 change), and the run that
+settles the video player. Source: 76 reports (outside git) — 72 "Video and sound,
+overlay plane", 4 "Tone on each output in turn" — plus 4 app-loader run reports, across
+both drives (SD `<SD volume id>`, USB `<USB volume id>`), in the launcher's folder play mode.
+The authoritative frame rate here is `gst-launch`'s own `render fps` / `Total rendered`
+line, not an interrupt-count estimate.
+
+**Video: confirmed working, full frame rate, 360p through 1080p/12M.** No `vpudec`
+decode error (`VPU_DecDecodeBuf failed`, `doesn't want to preroll`, `DecFlushAll failed`)
+in any of the 72 runs. Representative full-playthrough runs (ended by themselves,
+exit 0):
+
+| File | Stored size | Route | `render fps` | Rendered of samples |
+|---|---|---|---|---|
+| `diag_mjpeg_360p.mov` (MJPEG) | 640×360 | `qtdemux ! vpudec` (JPEG) | 24.98 | 1000 / 1000 |
+| `diag_mpeg4_480p.mp4` (MPEG-4 Part 2, `mp4v`) | 480p | `qtdemux ! vpudec` | 24.98 | 1000 / 1000 |
+| `full_short1_480p.mp4` (H.264, 30 fps) | 854×480 | MP4→AVI on the fly | 29.92 | 1016 / 1016 |
+| `full_hi_480p.mp4` (H.264) | 744×480 | MP4→AVI on the fly | 23.98 | 4412 / 4412 |
+| `hi_720p_4M.mp4` (H.264) | 1116×720 | MP4→AVI on the fly | 23.98 | 1439 / 1439 |
+| `hi_1080p_8M.mp4` (H.264) | 1676×1080 | MP4→AVI on the fly | 23.87 | 1432 / 1439 |
+| `hi_1080p_12M.mp4` (H.264, 12 Mbit/s) | 1676×1080 | MP4→AVI on the fly | 23.82 | 1429 / 1439 |
+
+(The few missing frames at 1080p are the pipeline-shutdown tail, not drops: `avi: 1439
+of 1439 samples written`, then EOS.) Raw H.264 elementary streams (`.h264`) also feed
+`vpudec` directly through a caps filter and play.
+
+**This confirms the 5.9.9.45 hypothesis: the feed, not the resolution, was the problem.**
+On 5.9.9.45 the `--annexb` byte stream dropped to 2.0 fps (1080p/8M) and 0.7 fps
+(1080p/12M), with the decoder interrupting 3.2–5.4 times per picture (started repeatedly
+on incomplete pictures, `fdsrc` delivering 4 KB pieces with no frame boundaries). With
+the 5.9.9.46 `--avi` feed (`avidemux` hands `vpudec` exactly one frame per AVI chunk) the
+same files play at full rate and **interrupt-per-picture is back to ~1.0** (1.009 at
+1080p/8M, 1.011 at 1080p/12M). The i.MX6Q VPU decodes 1676×1080 (aligned to 1680×1088
+NV12, then cropped) and the IPU downscales to the 800×480 panel in real time; the only
+note it raises is `[WARN] VPU iram is less than needed, some parts don't use iram` at
+1080p, which does not cost the frame rate.
+
+**On-the-fly conversion beats a pre-made AVI** — the opposite of the intuitive
+expectation, and an argument against shipping converted files:
+
+- The launcher's live `hi_1080p_8M.mp4 → --avi` run carries the correct `24000/1001`
+  frame rate and working 48 kHz AAC audio (from the original MP4 via the second
+  `filesrc ! qtdemux` branch). The externally made `hi_1080p_8M_annexb.avi` instead
+  declared a bogus `framerate=600/1` and muxed its audio as MP3, which `ffdec_mp3`
+  rejected (`Header missing`, decoding error). So the converter's output is *cleaner*
+  than the offline AVI.
+- Plain (non-Annex-B-framed) H.264-in-AVI files decoded far below real time:
+  `full_hi_480p.avi` 1.16 fps, `full_t2_480p.avi` 1.20 fps, `full_short1_480p.avi`
+  4.38 fps — while the identical content as MP4 through the on-the-fly path ran at full
+  rate (23.96, 23.96, 29.92 fps). All used the same `avidemux ! vpudec` hardware path, so
+  it is not a software-decode fallback. Hypothesis, not pinned: general H.264-in-AVI
+  muxing (B-frame reordering / timestamps, or the real frame rate in the header) feeds
+  the decoder differently from the launcher's one-I-frame-per-chunk framing; our own
+  `_annexb.avi` with the bogus `600/1` rate played at full rate (720p, 23.97 fps). Either
+  way the supported path is MP4 through `--avi`, not an externally prepared AVI.
+
+**Audio outputs, mapped (owner's listening test, refines the 5.9.9.45 observations).**
+Card 0 = `Eagle2-platform`, card 1 = `alps-a2dp`. See memory `reference_rcd330_audio_outputs`.
+
+| Sink | Behaviour on the unit | Role |
+|---|---|---|
+| `plughw:0,0` | plays, normal, audible (`Eagle_esai`, direct ESAI) | main music output (confirmed) |
+| `plughw:0,2` | plays, normal; the one the stock `media_player` opens (`ESAI_ASRC` = same ESAI via HW ASRC) | main music output (confirmed); homebrew default |
+| `plughw:0,3` | no audio out, "clock too fast"; refuses the raw 44.1 kHz tone (`SSI_ASRC`, I/O error) | dead / unusable |
+| `plughw:0,4` | no audio out, clock normal | dead / silent |
+| `plughw:0,1`, `1,1`, `1,2` | different EQ, **volume knob has no effect**, "clock too fast" on 44.1 kHz content (all AVI + both rickroll clips) but correct on 48 kHz `hi_480p.mp4` | phone ring/call or navigation (owner's reading): fixed-rate 48 kHz aux inputs |
+
+The "clock too fast" pattern is a sample-rate mismatch: the kernel log shows
+`target rate is: 48000` and `input_sample_rate: 44100, output_sample_rate: 48000`, so the
+aux (phone/nav) links appear hard-wired to 48 kHz with no resampling — 44.1 kHz plays
+~8.8 % fast and pitched up there. Volume-independence fits aux routing (ring/nav bypass
+the media volume). To target those sinks our player would resample to 48 kHz first.
+
+**DAI identities and `0,0` vs `0,2` (from `/proc/asound/pcm` + `/etc/asound.conf`, SSH
+2026-12-19).** card0 playback DAIs: `0,0` = `Eagle_esai` (ESAI, direct), `0,1` =
+`Eagle_ssi` (SSI, direct), `0,2` = `ESAI_ASRC` (the **same ESAI** but through the i.MX6
+**hardware ASRC**), `0,3` = `SSI_ASRC`, `0,4` = `CARPLAT_I2S`; card1 `1,1` = `mlink_ssi`
+(MirrorLink), `1,2` = `carplay_alt_ssi`. So **`0,0` and `0,2` are the same physical
+output** (ESAI → amp → speakers, same VIP-managed volume) — the only difference is that
+`0,2` hardware-resamples any input rate via the ASRC, while `0,0` is the fixed-rate ESAI
+(off-rate audio is software-resampled by `plughw`'s `linear` converter, per
+`asound.conf`'s `rate_converter`). Secondary: `0,2`'s HW ASRC resamples better than the
+linear path and adds a little latency; `0,2` is also the device the stock `media_player`
+grabs, and since both are feeds into the one ESAI they are used one-at-a-time (not mixed) —
+so `0,0` is the way to dodge the stock player. It is **not** a different speaker/zone/EQ
+path (the aux/nav "mixing" is on other DAIs, not between `0,0` and `0,2`). `asound.conf`
+routing: CarPlay/CarLife media → `hw:0,2`; `dmix_48000..8000` → `hw:0,0` but `dmix_44100`
+→ `hw:1,1`; ALSA `default` → `hw:1,1`. **Homebrew default: `plughw:0,2`** (DOOM and, from
+the build after 5.9.9.52, the video player) — the stock media path with free HW rate
+conversion.
+
+**No ALSA mixer controls (SSH 2026-12-19).** Both `controlC0` and `controlC1` open and
+report `PVERSION 2.0.6`, but `SNDRV_CTL_IOCTL_ELEM_LIST` returns `count=0` on each — the
+cards expose zero control elements, so volume/routing/EQ is done by the VIP/DSP, not ALSA
+(hence no `amixer` ships; an ALSA-mixer homebrew app would have nothing to show on this unit,
+which is why none is included).
+
+**Two exit-255 video runs were not a fault.** `hi_480p_2M.mp4` on `plughw:0,2` and `0,0`
+failed at `snd_pcm_open` with `-EBUSY (-16)` ("Device is being used by another
+application") — the stock player held the PCM for paused SD/USB music, so GStreamer
+never left PAUSED and no frame was decoded (VPU interrupt counters unchanged
+before/after). Expected contention, not a code bug. A future player should detect
+`-EBUSY` and fall back / warn rather than exit with a raw GStreamer dump.
+
+**App loader confirmed on hardware.** The four app-run reports: `hb_inputtest` ran four
+times (76 s, 23 s, 22 s and once more) and the drive copy of the launcher ran once via
+`--app` (60 s), all exit 0, all from USB, each returning the session cleanly. The
+reflash-free dev loop (swap the app binary on the drive, not the firmware) works on the
+unit. Details in `docs/running-homebrew-apps.md`.
+
+### Input test (hb_inputtest) on the unit (build 5.9.9.50, 2026-12-18/19)
+
+`hb_inputtest` ran on the unit and wrote a persistent log `inputtest-log.txt` to the
+drive. Analysed 2026-12-18/19; confirmed facts:
+
+1. **Keypad on `/dev/event0`, six keys, codes 1..6.** The six faceplate/knob buttons
+   and their codes are in the table under "Key codes and the chord" above (both the
+   `EV_KEY` code and the raw `MSC_SCAN` value; they are swizzled). Each press is the
+   evdev triple `EV_MSC`/`MSC_SCAN` → `EV_KEY` (value 1/0) → `EV_SYN`. The mapping was
+   read off the app's guided MAP screen, which named each button as it was pressed.
+2. **The knob rotations are not on `/dev/event0`.** On the MAP screen the operator
+   armed the targets "TUNE Left", "TUNE Right", "VOL Left", "VOL Press", "VOL Right" and
+   **none produced any event**. Only the tune-knob *press* registered (code 6). So the
+   knob *rotation* — both the TUNE turn and the VOLUME turn — is on the separate
+   `/dev/tuner_knob` char device (major 265), not the matrix keypad. The **VOLUME knob
+   PRESS is the unit's sleep/wake (power) button**: it is almost certainly on a separate
+   power-management input path (gpio-keys / a power button), *not* `/dev/tuner_knob` and
+   *not* the matrix keypad — a distinct input to investigate on its own. (Hypothesis,
+   not established by this log, which only shows that VOL-press produced no `/dev/event0`
+   event.)
+3. **`/dev/tuner_knob` could not be opened (fd -1) — now explained by static RE of
+   hmi; see "Tuning knob (`/dev/tuner_knob`) decoded from hmi" below.** Every session
+   logged `grab: touch=1 keypad=1(fd 6) dial=0(fd -1)` and ended with `0 dial events`:
+   the app never opened the device. hmi itself owns `/dev/tuner_knob` and holds it open
+   for the life of the process, and the device is single-open, so a second `open()` from
+   `hb_inputtest` returns EBUSY (fd -1). The record format is no longer unknown: it is a
+   4-byte int per detent, decoded from hmi's `readKnobDriver()` (below).
+4. **Touch works and is calibrated.** Taps were logged as `touch tap screen=X,Y
+   raw=X,Y` with `pointercal used`; the touch grab (`EVIOCGRAB`) succeeded (`touch=1`).
+   The framebuffer reported `800x480 32 bpp r8@16 g8@8 b8@0 a8@24`. The raw touch axes
+   are rotated/scaled relative to the screen (raw X roughly 120..445 maps toward screen
+   Y; raw Y roughly 50..740), and the firmware's `pointercal` already corrects this, so
+   apps receive usable calibrated screen coordinates.
+
+### Tuning knob (`/dev/tuner_knob`) decoded from hmi (static RE, 2026-12-19)
+
+The record format and the `fd -1` failure above are both explained by static RE of the
+stock `/opt/hmi` binary (ARM, stripped) with Ghidra. Confirmed facts unless marked a
+hypothesis:
+
+1. **There is no separate tuner daemon.** `/opt/hmi` is the only binary in the rootfs
+   that references the string `/dev/tuner_knob`; hmi itself reads the dial.
+2. **hmi opens the device once, read-only and blocking, and holds it for life.** It
+   calls `open("/dev/tuner_knob", 0)` (flags = 0, i.e. `O_RDONLY` and *blocking* — not
+   `O_NONBLOCK`), stores the fd in an object member, and on success schedules
+   `QTimer::singleShot(200 ms, this, SLOT(readKnobDriver()))`. The fd stays open for the
+   whole life of the hmi process. From the binary's embedded log strings, the source is
+   `control_logic/input/vknobdriver.cpp`, function `readKnobDriver()` (around source line
+   224).
+3. **`readKnobDriver()` is a blocking `select()` + `read(fd, buf, 4)` poll.** It
+   `select()`s on the fd with no timeout to wait for readable, then reads exactly 4 bytes
+   per event. A read that does not return 4 logs `==== HMI ==== INFO: Error in reading
+   knob value, returnValue = %d`. On a 4-byte read it compares the 4-byte integer value:
+   `0x32` (50) is one rotation direction, `0x33` (51) the other. Internally these
+   dispatch as input codes 7 and 8 (the knob turns extend the matrix keypad's codes
+   1..6). It then re-arms to poll again.
+4. **Record format (supersedes the earlier "format unknown"/"not known" statements):**
+   `/dev/tuner_knob` is a custom **character device, major 265 — not an evdev input
+   device**. Each read returns a single 4-byte int per detent; value `0x32` = one turn
+   direction, `0x33` = the other.
+5. **Why `hb_inputtest` got fd -1 (strong hypothesis).** hmi holds the device open for
+   life and the driver is single-open, so a second `open()` returns EBUSY. This was not
+   confirmed by reading the driver source, but it is the consistent explanation: hmi is
+   the sole opener and never releases the fd.
+6. **Architectural constraint for homebrew.** The launcher and its apps run while hmi is
+   still alive (overlay-plane approach; hmi does not exit). Because hmi owns
+   `/dev/tuner_knob` exclusively, a grabbing homebrew app **cannot read the tuning-knob
+   rotation**. It can grab `/dev/event0` (keypad, including the knob PRESS = code 6) and
+   `/dev/event1` (touch) away from hmi, but not the knob turn. So the usable homebrew
+   input budget is **touch + 5 buttons + knob-press**; no rotary/analog, and (separately)
+   no volume knob. Untested options if the knob turn is ever needed (noted as options,
+   not recommendations): observe hmi's reactions indirectly without grabbing; stop hmi;
+   or test whether the driver permits a second opener.
+7. **Volume-knob rotation path not found.** `readKnobDriver()` handles only `0x32`/`0x33`
+   for the tuning knob, so the VOLUME *turn* is read elsewhere; where is not established.
+   (The volume-knob *press* = sleep/wake power button is on a separate path, below.)
 
 ## Not verified / open
 
@@ -815,17 +1319,39 @@ picture and sound stay in step, are open.
   ("Third run on the unit").
 - The tap's effect on hmi over a long session is not measured.
 - A phone connecting, or the reverse camera, while a session is open is not handled.
-- Running programs or scripts from the card is not started. An SD autorun must be
-  opt-in when it comes (root for anyone with a card).
+- Running programs from the card: started in 5.9.9.50 (the "Apps" menu entry and
+  `--app` mode, `docs/running-homebrew-apps.md`), confirmed on the unit in the fourth
+  run. Unattended SD autorun is still not done and must be opt-in when it comes (root for
+  anyone with a card).
 - USB drives: the emulator has no USB drive. On the unit the environment dump to USB
   (5.9.9.36) and the file browser on USB ("Third run on the unit") work; pictures in the
   image viewer's own `homebrew/images` folder on USB are not separately reported.
-- The tuning dial has its own device on the unit (`/dev/tuner_knob`), so its turns do
-  not arrive as key codes through the keypad; what that device delivers is not looked at.
-- Other ideas discussed, not started: video player (the firmware ships
-  `libmfw_vpu.so`, `libmfw_gst_v4lsink.so`, `gst-launch`; CarPlay uses `libvpu`
-  directly), a libretro frontend, USB gamepad (kernel has `usbhid`, no `xpad`, no
-  `joydev`; no Bluetooth stack in the kernel). Album art: `docs/album-art-feasibility.md`.
+- The tuning dial has its own device on the unit (`/dev/tuner_knob`, major 265), so its
+  turns do not arrive as key codes through the keypad. **Record format RESOLVED**
+  (2026-12-19, static RE of hmi — see "Tuning knob (`/dev/tuner_knob`) decoded from hmi"
+  above): it is a 4-byte int per detent, `0x32`/`0x33` for the two turn directions, read
+  by hmi's `readKnobDriver()`. The `fd -1`/`0 dial events` that `hb_inputtest` logged is
+  because hmi holds the single-open device open for life. **Confirmed on the unit
+  (2026-12-19, root shell over SSH):** a second `open("/dev/tuner_knob")` returns
+  `EBUSY` ("Device or resource busy"), and a `/proc/*/fd` scan shows **pid 832 (`hmi`)**
+  holds it. So the driver does NOT permit a second opener — a grabbing homebrew app cannot
+  read the knob *rotation* while hmi runs (budget = touch + 5 buttons + knob-press). Also
+  confirmed there: `/proc/bus/input/devices` lists only `matrix-keypad` (event0) and the
+  `atmel_mxt_ts` touchscreen (event1) — no `gpio-keys`/power device. **Still open:** where
+  the VOLUME knob *rotation* is read (not in `readKnobDriver()`, which only handles the
+  tuning knob's `0x32`/`0x33`).
+- The **VOLUME knob PRESS is the unit's sleep/wake (power) button**, a separate input to
+  investigate: it produced no `/dev/event0` event in `hb_inputtest`, so it is not on the
+  matrix keypad, and it is not the tune-knob press (code 6). Hypothesis, not confirmed:
+  it is on a power-management input path (gpio-keys / power button), not
+  `/dev/tuner_knob`.
+- Video player: no longer open — confirmed working on the unit in the fourth run
+  (5.9.9.50), H.264/MPEG-4/MJPEG, 360p through 1080p/12M at full frame rate. The
+  firmware ships `libmfw_vpu.so`, `libmfw_gst_v4lsink.so`, `gst-launch`; the launcher
+  repackages H.264-from-MP4 to Annex-B/AVI (`hb_mp4.h`) before `vpudec`.
+- Other ideas discussed, not started: a libretro frontend, USB gamepad (kernel has
+  `usbhid`, no `xpad`, no `joydev`; no Bluetooth stack in the kernel). Album art:
+  `docs/album-art-feasibility.md`.
 
 ## Environment dump from the unit (build 5.9.9.36) and build 5.9.9.38
 
@@ -894,5 +1420,111 @@ More from the same dump:
   environment, open files, maps) were silently missing. 5.9.9.39 looks the process up in
   `/proc/*/comm` instead and adds `media_player` (emulator run `hb39`: sections present).
 - `/dev/tuner_knob`: character device, major 265, with a GPIO interrupt of the same name
-  (12 interrupts at dump time). What it delivers when read is not known.
+  (12 interrupts at dump time). ~~What it delivers when read is not known.~~
+  **Superseded (2026-12-19):** what it delivers is now decoded — a 4-byte int per detent,
+  `0x32`/`0x33` for the two turn directions. See "Tuning knob (`/dev/tuner_knob`) decoded
+  from hmi" above.
 - Disk use: `/opt` 134 MB, `/usr` 104 MB, `/lib` 5.8 MB; root file system 80 % full.
+
+## Build 5.9.9.50: the app loader, `--app` mode, and the input-test app
+
+A new menu entry **Apps** (second page) runs a program from a drive without a reflash, and
+an `--app` mode lets a drive copy of the launcher run itself the same way. Full design in
+`running-homebrew-apps.md`; the launcher side:
+
+- **`apps_scan()`** lists `homebrew/apps/<name>/` directories (each with an `app`
+  executable) across every mounted drive, USB before SD. The row label is `app.ini`'s
+  `name=` (or the directory name) plus a drive tag, e.g. `Input test  (USB)`, so the same
+  app on two drives is distinguishable.
+- **`launch_app()`** checks `app` is an ARM ELF (`e_machine` 40), copies it to
+  `media_tmp()/hbapp` (tmpfs: `/dev/shm` on the unit, `/tmp` in the emulator), makes it
+  executable, releases the touchscreen grab and pauses the fb1 overlay, then runs it as
+  its own process group with the working directory set to the app's folder on the drive
+  (so its data is found by relative path while only the binary is copied). The
+  **PHONE+SETUP home chord** (key codes 3+5, the same chord that opens the menu) stops it
+  (SIGINT to the group), and only that chord does; on exit the session takes the screen
+  back (`overlay_resume`, re-grab) and shows the outcome, saved as
+  `homebrew/reports/app_run_NNN.txt`. The "Starting <app>…" screen's hint reads "Hold
+  PHONE+SETUP together to return here (the home chord)." (**Superseded behavior:** before
+  the home-chord convention the app-run loop returned on any single close key — codes 1,
+  2, 3, 4, 5, 10, as the menu session still does — *or* the chord; it now returns only on
+  the deliberate PHONE+SETUP chord, which frees the individual hardware keys for the app's
+  own use. The media-test playback stop path is unchanged — a touch or any key still stops
+  a running pipeline.)
+- **Returning from an app: two cases, by whether the app grabs input.** The launcher keeps
+  reading `/dev/event0` while an app runs and sends the process group SIGINT when it sees
+  the chord; this works for an app that does **not** `EVIOCGRAB` the keypad. An app that
+  **does** grab `/dev/event0` (e.g. DOOM) blocks the launcher's read, so the launcher
+  cannot see the chord: such an app must detect PHONE+SETUP (codes 3+5) held together
+  itself and exit cleanly, ungrabbing on the way out. This is the documented homebrew-app
+  convention; see `running-homebrew-apps.md` and `tools/homebrew/app-template/README.md`.
+- **`--app`** (hb_launcher): run the session straight away, no chord wait, with keys read
+  from `/dev/event0` directly (there is no `hb_tap` socket feeder when run as a child).
+  Keys and the socket use the same 16-byte `input_event` record, so one `keys_read()`
+  reads either (`g_key_src`). A drive app `launcher-dev` with `app.ini` `args=--app` is
+  therefore a full launcher that another launcher runs as a child — launcher changes can
+  be tried from the drive, and only this one build needs flashing to gain the loader.
+
+**`hb_inputtest`** (`tools/homebrew/hb_inputtest.c`) is the first app and a diagnostic: a
+static armel program on `hb_ui.h`. It **grabs every input device** (`EVIOCGRAB` on the
+touchscreen and `/dev/event0`, and attempts it on `/dev/tuner_knob`) so hmi does not also
+act on the events and input can be tested in isolation; the kernel releases the grabs when
+the process exits, so hmi always regains control. It shows the framebuffer format, the
+grab status of each device, the keypad (boxes for event codes 1–6 that light while held,
+plus a line with the last code and all codes currently down — the mapping to the
+RADIO/MEDIA/PHONE/APP/SETUP buttons is what it reveals, and some units use higher codes),
+the tuning dial (`/dev/tuner_knob` — its record format is now decoded from hmi, a 4-byte
+int per detent with `0x32`/`0x33` for the two directions, and this app showed hmi holds
+the device open so a second opener gets `fd -1`; see "Tuning knob (`/dev/tuner_knob`)
+decoded from hmi" above), and the touchscreen (a crosshair and trail with the raw and
+calibrated coordinates). Because the keypad is grabbed, the loader's hardware-key stop is
+inactive for this app, so it exits on its **back button** or a **1.5 s hold** of any
+keypad button (single presses register for discovery). It lives on a drive at
+`homebrew/apps/inputtest/`, not in the firmware.
+
+### Emulator results (`tools/emu/ui_apps.sh`, `ui_apps_dev.sh`)
+
+On the staged HB firmware with the 5.9.9.50 launcher and an SD image carrying
+`homebrew/apps/inputtest/` and `homebrew/apps/launcherdev/`:
+
+- The Apps page listed both apps with their drive tags (`Input test  (SD)`,
+  `Launcher (dev)  (SD)`).
+- `Input test` was copied to `/dev/shm/hbapp/app` and run; it opened its own touch and
+  keypad fds, drew the diagnostic, received the scenario's touches (coordinates shown with
+  the crosshair), and exited 0 on its back button. The loader restored the session and
+  saved `app_run_001.txt`.
+- `Launcher (dev)` ran via `--app`: its own Homebrew menu appeared as a child, navigated
+  to Media test and back, and exited cleanly on its back button, returning to the parent.
+- Not exercised in the emulator: the keypad and dial display (the emulator's `/dev/event0`
+  is a pipe inside hmi; the unit has the real devices) and `/dev/shm` exec on the unit (it
+  worked in this emulator image, but the unit's `/dev/shm` mount flags are still to be
+  confirmed).
+
+## Build 5.9.9.51: menu reorder, no idle timeout, baked-in network fixes
+
+Built 2026-12-19 with the same baseline options as 5.9.9.50 (`--tuner --media
+--ffmpeg-media --rds-below --font <Korea_font_patch> --album-art --homebrew --net-shell
+--full --no-debug-logs --no-pause-mute --sw-ver 5533NA --sw-build`), carrying an updated
+`hb_launcher` and the fixed `tools/net/hb_net.sh`.
+
+- **Menu reorder** (`main_items[]` and `handle_tap()` in `hb_launcher.c`). Top to bottom:
+  Files, Apps, Network (USB Ethernet, SSH), Media test, System info, Environment dump to
+  USB, Display test card — 7 entries (was 8). The standalone **Image viewer** entry was
+  removed (pictures are opened from Files, which already drives the viewer; the viewer code
+  and the Files→viewer path are unchanged), **Test card** was renamed **Display test card**,
+  and **Environment dump to USB** moved to second-last (just above Display test card). See
+  the "Menu" section above.
+- **No idle timeout.** The session idle-timeout default changed from 60 s to `0` (never;
+  the idle check is guarded by `idle_s > 0`), so the menu stays up until Back or a close
+  key. The firmware injects `/opt/hb_launcher &` with no arguments, so the new default
+  governs on the unit; `--idle S` with a positive value still times out. See "Session:
+  screen and touch" above.
+- **Baked-in network fixes.** 5.9.9.51 makes the `hb_net.sh` fixes permanent so the
+  launcher's built-in Network entry works without the netshell drive app: the Apple-VID iAP
+  `force_bind_asix` grab, the `/dev/hbnet` clean-perms `authorized_keys` staging, and the
+  dropbear-`-D` / no-`-E` invocation — all already documented in
+  `usb-ethernet-remote-shell.md`. The packaged `opt/hb_net.sh`, `opt/hb_launcher` and
+  `opt/dropbearmulti` were verified to match the fixed sources / freshly built binary.
+
+Package: 221,470,720 bytes, label `5533NA.51`,
+sha256 `b213f43782bd1826d58fce18e31b4aedbecfc16d50d7ca67af784c0718450216`.

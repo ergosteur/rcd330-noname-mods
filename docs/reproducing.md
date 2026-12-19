@@ -158,7 +158,7 @@ unchanged (`prebuilt.json` identical to v0.1.1); 5.9.9.41 rebuilt from this zip 
 **5.9.9.43** (2026-12-16): 5.9.9.41 plus the launcher's media test
 (`docs/homebrew-launcher.md`, "Media test"); emulator scenario
 `tools/emu/ui_media.sh` with a card made by
-`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. 5.9.9.44 adds AVI and raw H.264 routes, a software-decode variant and counters to that test (first unit run of 5.9.9.43: sound works, the hardware decoder fails on H.264 from MP4). The stripped libraries are confirmed on the unit with 5.9.9.43. Unit run of 5.9.9.44: the hardware decoder plays H.264 from raw files and AVI and MPEG-4/MJPEG from MP4/MOV. 5.9.9.45 converts H.264 from MP4 to a byte stream in the launcher (`tools/homebrew/hb_mp4.h`, a new source file of the launcher, built by `tools/homebrew/build.sh`; emulator scenario `tools/emu/ui_media_feed.sh` with the same SD image). Next AP version: 5.9.9.46.
+`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. 5.9.9.44 adds AVI and raw H.264 routes, a software-decode variant and counters to that test (first unit run of 5.9.9.43: sound works, the hardware decoder fails on H.264 from MP4). The stripped libraries are confirmed on the unit with 5.9.9.43. Unit run of 5.9.9.44: the hardware decoder plays H.264 from raw files and AVI and MPEG-4/MJPEG from MP4/MOV. 5.9.9.45 converts H.264 from MP4 to a byte stream in the launcher (`tools/homebrew/hb_mp4.h`, a new source file of the launcher, built by `tools/homebrew/build.sh`; emulator scenario `tools/emu/ui_media_feed.sh` with the same SD image). Unit run of 5.9.9.45: the converted stream is accepted, 720p and 1080p drop frames. 5.9.9.46 (built with `--sw-build` in addition to the baseline options) sends the video through the pipe as an AVI stream (`hb_launcher --avi`), adds a sound output row to the Media test menu (default `plughw:1,1`) and shows label and build in the launcher's title. 5.9.9.47 = 5.9.9.46 plus `--no-pause-mute`. 5.9.9.48 = the 5.9.9.47 options with play modes in the launcher (one file, repeat one file, folder, repeat folder, shuffle folder; emulator scenario `tools/emu/ui_playmodes.sh`, whose header gives the SD image to make with `tools/emu/make_sd.sh`). 5.9.9.49 = the 5.9.9.48 options plus `--net-shell` (SSH server and USB Ethernet script, `docs/usb-ethernet-remote-shell.md`): run `tools/net/fetch_dropbear.sh` (dropbear 2026.95 source, pinned SHA-256, to `extracted/net/`) and `tools/net/build.sh [--ssh HOST]` (zig, static musl, output `extracted/net/dropbearmulti`) first; emulator scenario `tools/emu/ui_net.sh`. 5.9.9.50 = the 5.9.9.49 options plus the launcher's app loader (an "Apps" menu entry that runs an executable from a drive at `homebrew/apps/<name>/`, see `docs/running-homebrew-apps.md`) and `--app` mode; a first app `hb_inputtest` (a touch/keypad/dial diagnostic, `tools/homebrew/hb_inputtest.c`, built by `tools/homebrew/build.sh` and placed on a drive, not in the firmware). Emulator scenarios `tools/emu/ui_apps.sh` (loader + inputtest) and `tools/emu/ui_apps_dev.sh` (a drive copy of the launcher run via `--app`); both use an SD image built with `tools/emu/make_sd.sh` carrying `homebrew/apps/inputtest/` and `homebrew/apps/launcherdev/` (see each scenario's header). Unit run of 5.9.9.50 (2026-12-18, the first unit run of the `--avi` feed): video plays at full frame rate 360p through 1080p/12M (H.264 via on-the-fly MP4→AVI, MPEG-4 and MJPEG straight from `qtdemux`) — the 5.9.9.45 720p/1080p frame drops were the `--annexb` feed, now fixed; the app loader and `--app` ran on the unit (apps copied to `/dev/shm` and exec'd, clean exit); audio outputs mapped (`0,0`/`0,2` main music, `0,3`/`0,4` dead, `0,1`/`1,1`/`1,2` fixed-rate aux). See `docs/homebrew-launcher.md` "Fourth run of the media test on the unit". 5.9.9.51 = the 5.9.9.50 options with the launcher menu reordered (Files, Apps, Network, Media test, System info, Environment dump to USB, Display test card; the standalone Image viewer entry removed, since pictures are opened from Files; "Test card" renamed "Display test card"; Environment dump moved to second-last) and the idle timeout removed (default now `0` = never, so the menu stays up until Back or a close key; `--idle S` with a positive value still times out) — both in `tools/homebrew/hb_launcher.c`; plus the fixed `tools/net/hb_net.sh` baked in (Apple-VID iAP `force_bind_asix` grab, `authorized_keys` staged in `/dev/hbnet`, dropbear `-D`/no-`-E`), so the launcher's built-in Network entry works without the netshell drive app — see `docs/usb-ethernet-remote-shell.md` and `docs/homebrew-launcher.md` "Build 5.9.9.51". Package 221,470,720 bytes, label `5533NA.51`, sha256 `b213f43782bd1826d58fce18e31b4aedbecfc16d50d7ca67af784c0718450216`. 5.9.9.52 = 5.9.9.51 with the `tools/net/hb_net.sh` dropbear std-fd-detach fix (commit `761b376`: the `dropbear` invocation now uses `</dev/null >>"$S/dropbear.log" 2>&1` in place of `2>>"$S/dropbear.log"`) so the launcher's built-in Network entry no longer hangs on "Starting..." — everything else (launcher/menu, idle, options) identical to 5.9.9.51; see `docs/usb-ethernet-remote-shell.md` ("On the unit", finding 4). Package 221,470,720 bytes, label `5533NA.52`, sha256 `a1489ce60bec6869b82a507420fd0bd84a6afdb27d873ba036a98f5504f43240`. 5.9.9.53 = 5.9.9.52 with the launcher improvements made after .52 rolled in: the image viewer decodes JPEG via libjpeg-turbo (scale-on-decode, `docs/image-viewer-jpeg.md`; needs `tools/homebrew/fetch_libjpegturbo.sh` + `build_libjpegturbo.sh` built first), the video/media sound default changed `plughw:1,1` -> `plughw:0,2` (ESAI via the i.MX6 hardware ASRC, the stock media path), and the PHONE+SETUP "home" chord (the launcher returns to its menu only on that chord, freeing the individual keys for apps). Package 221,685,760 bytes, label `5533NA.53`, sha256 `8e48227a2856d52a11ab57a9f124e33bf050795519ea7ab20b0af28fab90d83d`. Intended as the v0.2.0 release candidate, pending car confirmation. Next AP version: 5.9.9.54.
 
 **Unit state on 2026-12-16 (full dump with upstream's dumper package).** The unit runs
 5.9.9.38, not 5.9.9.39/40 as assumed above; all files of that build match by hash. The
@@ -168,6 +168,10 @@ plugin directory (`/usr/lib/gstreamer-0.10/libgstisomp4.so` and an older
 deletes files, so a unit flashed only with current builds would not have them; results
 obtained on this unit may depend on them (a pipeline without `GST_PLUGIN_PATH` still finds
 `qtdemux` here). The dump is kept outside git; the analysis is in `docs/private/`.
+
+A general reference of the unit's live runtime environment (kernel, board, flash
+layout, framebuffers, input devices, `/opt` inventory, running processes, interrupts,
+and the dev/RE tools present on the unit) is in `docs/unit-runtime-reference.md`.
 
 ## 1. Build inputs for `--ffmpeg-media`
 
@@ -228,6 +232,8 @@ must contain the same set unless the owner asks for a variant:
 | `--font <Korea_font_patch.tar>` | `KRfont` | Korea/CJK glyph fonts |
 | `--rds-below` | `RDSline` | RDS station name on the line below the frequency |
 | `--sw-ver 5533NA` | `5533NA` in the name | "Software" label (`5533NA-D` for the debug build, `5533` for rest-of-world) |
+| `--sw-build` | (none) | appends `.NN` from `AP_VER` to the "Software" label (`5533NA.46`), at most 10 characters |
+| `--no-pause-mute` | `NoPM` | pause does not mute, volume 0 does not pause (`opt/hmi`, `opt/bt`; `docs/mute-and-pause.md`) |
 | `--full` | | full reflash package |
 | `--no-debug-logs` | | end-user build; leave it out for the debug build (`DBG-` in the name) |
 
@@ -674,10 +680,13 @@ Tools added while tracing this (all emulator-side):
 
 ## Homebrew launcher (`--homebrew`; emulator-tested only)
 
-See `docs/homebrew-launcher.md`.
+See `docs/homebrew-launcher.md`; the image viewer's JPEG decode path is in
+`docs/image-viewer-jpeg.md`.
 
 ```sh
 tools/homebrew/fetch_stb.sh                           # stb_image.h + stb_truetype.h, pinned + checksummed
+tools/homebrew/fetch_libjpegturbo.sh                  # libjpeg-turbo 3.0.4 source, pinned + checksummed
+tools/homebrew/build_libjpegturbo.sh                  # cmake + zig cc -> extracted/image/install (static libjpeg.a)
 tools/homebrew/build.sh --ssh build-host      # or locally with zig on PATH
 # firmware: the baseline command (section 2) plus --homebrew
 python3 tools/rcd330_patcher.py std_plus_pss-6.5inch_5532_VW_PQ_ROW.tar \
@@ -692,6 +701,12 @@ tools/emu/capture.sh --fw builds/<...+HB_5.9.9.NN>.tar --ui tools/emu/ui_menu.sh
 - `fetch_stb.sh` downloads two single-file libraries from `nothings/stb` at pinned commits
   (JPEG/PNG decoder, font rasteriser). They are gitignored. Without them the build still
   works: BMP only, built-in fallback font.
+- The launcher's JPEG viewer needs **libjpeg-turbo** built first (a new external build
+  input): `tools/homebrew/fetch_libjpegturbo.sh` (pinned 3.0.4 source) then
+  `tools/homebrew/build_libjpegturbo.sh` (cmake + zig cc, static `extracted/image/install/lib/libjpeg.a`),
+  both gitignored. `build.sh` links it and defines `HB_HAVE_JPEGTURBO` when present;
+  without it JPEG falls back to `stb_image` (full-resolution decode, slow). See
+  `docs/image-viewer-jpeg.md`.
 - `build.sh` writes `extracted/homebrew/libhb_tap.so` (glibc 2.13 target, same flags as
   `tools/build_shim.sh`) and `extracted/homebrew/hb_launcher` (static, `arm-linux-musleabi`).
   It needs no firmware: the UI font is read from the unit at run time.
@@ -725,6 +740,10 @@ tools/emu/capture.sh --fw builds/<...+HB_5.9.9.NN>.tar --ui tools/emu/ui_menu.sh
   (menu, reports, text, test card, and the viewer plain / zoomed / rotated).
 - `tools/homebrew/gen_font.py` regenerates `hb_fallback_font.h` (needs Pillow; default
   IBM Plex Mono Regular via fontconfig).
+- The NES / Game Boy emulator apps (`gb`, `nes`) are built with
+  `tools/homebrew/apps/libretro/fetch_cores.sh` + `build_cores.sh` + `build.sh` (cores gitignored, ROMs
+  user-supplied), run from a drive through the Apps menu; see
+  `docs/libretro-emulators.md`.
 
 ## Album art (`--album-art`; emulator-tested only)
 

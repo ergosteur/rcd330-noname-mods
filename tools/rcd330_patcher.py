@@ -70,6 +70,10 @@ HB_TAP_SO = REPO_ROOT / "extracted/homebrew/libhb_tap.so"
 HB_LAUNCHER = REPO_ROOT / "extracted/homebrew/hb_launcher"
 HB_ENVDUMP_SH = REPO_ROOT / "tools/homebrew/hb_envdump.sh"
 HB_LICENSES_DIR = REPO_ROOT / "tools/licenses/homebrew"
+# --net-shell (docs/usb-ethernet-remote-shell.md): built by tools/net/build.sh
+NET_DROPBEAR = REPO_ROOT / "extracted/net/dropbearmulti"
+NET_SH = REPO_ROOT / "tools/net/hb_net.sh"
+NET_LICENSES_DIR = REPO_ROOT / "tools/licenses/net"
 # --album-art (docs/album-art.md): built by tools/albumart/build.sh
 ALBUMART_SO = REPO_ROOT / "extracted/albumart/libalbumart.so"
 ALBUMART_LICENSES_DIR = REPO_ROOT / "tools/licenses/albumart"
@@ -116,6 +120,25 @@ MEDIA_PATCHES = [
 HMI_STOCK_MD5 = "85eebc48bcb6099ba4c22038841e3907"
 HMI_RDS_BELOW_PATCHES = [
     (0x11A2A0, bytes.fromhex("e000000a"), bytes.fromhex("0000a0e1")),
+]
+
+# --no-pause-mute (docs/mute-and-pause.md): the stock software ties pause and mute
+# together. opt/hmi sends a mute request after a pause (on-screen button, browser,
+# iPod path) and when a Bluetooth phone reports "paused" (which silences every other
+# app on the phone); opt/bt asks for a source mute on a repeated paused/stopped report;
+# and at volume 0 opt/hmi pauses the source. Each patch removes one call or branch.
+# File offsets (vaddr - 0x8000), stock 5532/5624 files.
+HMI_NO_PAUSE_MUTE_PATCHES = [
+    (0xCFAA0, bytes.fromhex("5a00000a"), bytes.fromhex("0000a0e1")),  # P1 ControlHMIPlayMode: beq -> mute after pause
+    (0xD0970, bytes.fromhex("6cc1fdea"), bytes.fromhex("1eff2fe1")),  # P2 SetPlayModeFromBrowers pause: b onSetMuteCmd -> bx lr
+    (0x647E4, bytes.fromhex("cf71ffeb"), bytes.fromhex("0000a0e1")),  # P3 OnPauseClicked, iPod state: bl onSetMuteCmd
+    (0x295DC, bytes.fromhex("515e00eb"), bytes.fromhex("0000a0e1")),  # B1 Bluetooth stream status "paused": bl onSetMuteCmd
+    (0x427D4, bytes.fromhex("8b3402eb"), bytes.fromhex("0000a0e1")),  # V1 volume 0: bl ControlHMIPlayMode(0,0,0)
+]
+BT_MEMBER = "opt/bt"
+BT_STOCK_MD5 = None   # checked by exact bytes only
+BT_NO_PAUSE_MUTE_PATCHES = [
+    (0x105A0, bytes.fromhex("c7f2ffeb"), bytes.fromhex("0000a0e1")),  # B2 player status paused/stopped: bl BtAudioMuteUnmuteReq(1)
 ]
 
 STDPLUS_MEMBER = "opt/stdplus.ini"
@@ -203,6 +226,10 @@ def read_member(tf: tarfile.TarFile, name: str) -> bytes:
 # CUSTM_PQ / CUSTM_MQB value in opt/stdplus.ini, read by opt/pwr_agent from
 # /pss1/stdplus.ini. Set from the CLI; None leaves it stock.
 SW_VER_OVERRIDE = None
+# --sw-build: append ".NN", the last number of the AP_VER being stamped, to the label
+# the unit shows (5533NA with AP_VER 5.9.9.46 -> 5533NA.46), so the build can be read
+# off the unit's own System information screen. The file name keeps the plain label.
+SW_VER_BUILD = False
 
 
 def bump_ap_ver(stdplus_text: str, override) -> (str, str):
@@ -224,8 +251,18 @@ def bump_ap_ver(stdplus_text: str, override) -> (str, str):
         new_text = stdplus_text[: m.start()] + "AP_VER=" + new_ver + "\n" + stdplus_text[m.end():]
     else:
         new_text = "[Version]\nAP_VER=" + new_ver + "\n" + stdplus_text
-    if SW_VER_OVERRIDE:
-        new_text, n = re.subn(r"(?m)^(CUSTM_(?:PQ|MQB)=)\S*", r"\g<1>" + SW_VER_OVERRIDE, new_text)
+    if SW_VER_OVERRIDE or SW_VER_BUILD:
+        label = SW_VER_OVERRIDE
+        if not label:
+            lm = re.search(r"(?m)^CUSTM_PQ=(\S+)", stdplus_text)
+            label = lm.group(1) if lm else ""
+        if SW_VER_BUILD:
+            label += "." + new_ver.split(".")[-1]
+            if not re.fullmatch(r"[0-9A-Za-z.-]{1,10}", label):
+                raise SystemExit("--sw-build: the label '%s' is longer than 10 characters (what the System information screen shows) or has other "
+                                 "characters than letters, digits, '-' and '.'" % label)
+        print("  opt/stdplus.ini: software label %s" % label)
+        new_text, n = re.subn(r"(?m)^(CUSTM_(?:PQ|MQB)=)\S*", r"\g<1>" + label, new_text)
         if n != 2:
             raise SystemExit("opt/stdplus.ini: expected CUSTM_PQ and CUSTM_MQB, found %d" % n)
     return new_text, new_ver
@@ -657,7 +694,7 @@ def build_minimal(in_tar, do_tuner, do_media, out_path, ap_ver_override, force,
 
 def build_full(in_tar, do_tuner, do_media, out_path, ap_ver_override, force,
                font_ttfs=None, do_ffmpeg=False, debug_logs=True, do_rds_below=False,
-               do_homebrew=False, do_album_art=False):
+               do_homebrew=False, do_album_art=False, do_no_pause_mute=False, do_net_shell=False):
     do_font = bool(font_ttfs)
     # Patch the components first
     with tarfile.open(in_tar, "r:*") as tf:
@@ -681,6 +718,16 @@ def build_full(in_tar, do_tuner, do_media, out_path, ap_ver_override, force,
         # add-needed on top of it.
         hmi = (bytes(patch_hmi_rds_below(bytearray(read_member(tf, HMI_MEMBER)), force))
                if do_rds_below else None)
+        bt = None
+        if do_no_pause_mute:
+            # byte patches at stock offsets: before any DT_NEEDED edit of the file
+            hb = bytearray(hmi if hmi is not None else read_member(tf, HMI_MEMBER))
+            apply_byte_patches(hb, HMI_NO_PAUSE_MUTE_PATCHES, HMI_MEMBER, force)
+            hmi = bytes(hb)
+            bt = bytearray(read_member(tf, BT_MEMBER))
+            apply_byte_patches(bt, BT_NO_PAUSE_MUTE_PATCHES, BT_MEMBER, force)
+            print(f"  {HMI_MEMBER}, {BT_MEMBER}: pause no longer mutes, volume 0 no longer pauses "
+                  f"-> md5 {md5_12(hmi)}, {md5_12(bytes(bt))}")
         if do_ffmpeg and debug_logs:
             hmi = patch_hmi(hmi if hmi is not None else read_member(tf, HMI_MEMBER))
         if do_homebrew:
@@ -722,6 +769,8 @@ def build_full(in_tar, do_tuner, do_media, out_path, ap_ver_override, force,
         replacements[LAUNCH_SH_MEMBER] = launch_sh.encode("latin-1")
     if hmi is not None:
         replacements[HMI_MEMBER] = hmi
+    if bt is not None:
+        replacements[BT_MEMBER] = bytes(bt)
 
     # Fonts are baked straight into the rootfs at opt/gresfiles/<name> (a full
     # reflash writes the whole filesystem, so no install script is needed).
@@ -752,6 +801,16 @@ def build_full(in_tar, do_tuner, do_media, out_path, ap_ver_override, force,
         new_file_targets["opt/hb_envdump.sh"] = (HB_ENVDUMP_SH.read_bytes(), 0o755)
         for lic in sorted(HB_LICENSES_DIR.glob("*.txt")):
             new_file_targets["opt/licenses/" + lic.name] = (lic.read_bytes(), 0o644)
+    if do_net_shell:
+        for f in (NET_DROPBEAR, NET_SH):
+            if not f.is_file():
+                raise SystemExit("missing %s -- run tools/net/fetch_dropbear.sh and "
+                                 "tools/net/build.sh first (docs/reproducing.md)" % f)
+        new_file_targets["opt/dropbearmulti"] = (NET_DROPBEAR.read_bytes(), 0o755)
+        new_file_targets["opt/hb_net.sh"] = (NET_SH.read_bytes(), 0o755)
+        for lic in sorted(NET_LICENSES_DIR.glob("*.txt")):
+            new_file_targets["opt/licenses/" + lic.name] = (lic.read_bytes(), 0o644)
+        print("  opt/dropbearmulti, opt/hb_net.sh: SSH server and USB Ethernet script (started from the launcher only)")
     if do_album_art:
         new_file_targets["opt/lib/libalbumart.so"] = (ALBUMART_SO.read_bytes(), 0o755)
         for lic in sorted(ALBUMART_LICENSES_DIR.glob("*.txt")):
@@ -818,6 +877,9 @@ def main():
                                      "('+NA': 5532 -> 5533NA, 5624 -> 5625NA); "
                                      "sets CUSTM_PQ and CUSTM_MQB in opt/stdplus.ini. "
                                      "Cosmetic label only; default: unchanged")
+    ap.add_argument("--sw-build", action="store_true",
+                    help="append '.NN', the last number of AP_VER, to the software label the unit shows "
+                         "(5533NA with AP_VER 5.9.9.46 -> 5533NA.46); the file name keeps the plain label")
     ap.add_argument("--ap-ver", help="AP_VER to stamp (default: stock + 1; must differ from "
                                      "the version currently installed on your unit)")
     ap.add_argument("--force", action="store_true",
@@ -825,6 +887,10 @@ def main():
     ap.add_argument("--font", metavar="FONT_TAR",
                     help="path to a font-patch .tar (e.g. the Korea/CJK font patch); its "
                          "*.ttf glyph files are installed to /opt/gresfiles on the unit")
+    ap.add_argument("--no-pause-mute", action="store_true",
+                    help="with --full: pause no longer mutes (on-screen pause, and a Bluetooth phone "
+                         "reporting 'paused', which otherwise silences the phone's other apps), and "
+                         "volume 0 no longer pauses playback (docs/mute-and-pause.md)")
     ap.add_argument("--rds-below", action="store_true",
                     help="with --full: on the radio page keep the frequency in the large "
                          "field and show the RDS station name on the line below it, instead "
@@ -838,6 +904,15 @@ def main():
                          "usr/bin/media_player and opt/hmi (no code bytes changed). Independent "
                          "of --homebrew. Build the library first with tools/albumart/build.sh. "
                          "Tested in the emulator only.")
+    ap.add_argument("--net-shell", action="store_true",
+                    help="with --homebrew: add an SSH server (dropbear, /opt/dropbearmulti) and "
+                         "/opt/hb_net.sh, started by the launcher's Network entry. It loads the "
+                         "firmware's own USB Ethernet driver (opt/asix.ko: ASIX AX88772 adapters), "
+                         "sets an address (DHCP, else 192.168.77.2) and starts the server, and only "
+                         "if a drive has homebrew/net/authorized_keys (keys only, no passwords). "
+                         "For test sessions; gives root access to whoever holds such a key. Build "
+                         "first with tools/net/fetch_dropbear.sh and tools/net/build.sh. File name "
+                         "tag Net. Not tried on a unit.")
     ap.add_argument("--homebrew", action="store_true",
                     help="with --full: add the homebrew launcher (docs/homebrew-launcher.md). "
                          "Adds /opt/hb_launcher (touch menu on a key chord: PHONE+SETUP held "
@@ -884,11 +959,15 @@ def main():
     args = ap.parse_args()
 
     if not (args.tuner or args.media or args.font or args.ffmpeg_media or args.rds_below
-            or args.homebrew or args.album_art):
+            or args.homebrew or args.album_art or args.no_pause_mute):
         ap.error("choose at least one of --tuner / --media / --font / --ffmpeg-media / "
                  "--rds-below / --homebrew / --album-art")
+    if args.no_pause_mute and not args.full:
+        ap.error("--no-pause-mute needs --full")
     if args.rds_below and not args.full:
         ap.error("--rds-below needs --full")
+    if args.net_shell and not args.homebrew:
+        ap.error("--net-shell needs --homebrew")
     if args.homebrew and not args.full:
         ap.error("--homebrew needs --full")
     if args.album_art and not args.full:
@@ -922,6 +1001,9 @@ def main():
                 ap.error("--sw-ver: '%s' is longer than 8 characters" % args.sw_ver)
         global SW_VER_OVERRIDE
         SW_VER_OVERRIDE = args.sw_ver
+    if args.sw_build:
+        global SW_VER_BUILD
+        SW_VER_BUILD = True
     _, resolved_ap_ver = bump_ap_ver(stdplus_peek, args.ap_ver)
 
     out = args.output
@@ -945,8 +1027,10 @@ def main():
         #   NAfreq    --tuner (NA band plan)
         #   KRfont    --font
         #   RDSline   --rds-below
+        #   NoPM      --no-pause-mute
         #   Art       --album-art
         #   HB        --homebrew
+        #   Net       --net-shell
         parts = []
         if args.ffmpeg_media:
             parts.append("ffmpeg")
@@ -958,10 +1042,14 @@ def main():
             parts.append("KRfont")
         if args.rds_below:
             parts.append("RDSline")
+        if args.no_pause_mute:
+            parts.append("NoPM")
         if args.album_art:
             parts.append("Art")
         if args.homebrew:
             parts.append("HB")
+        if args.net_shell:
+            parts.append("Net")
         dbg = "DBG-" if (args.ffmpeg_media and not args.no_debug_logs) else ""
         out = "%s_%s%s_%s%s.tar" % (base, dbg, "+".join(parts), resolved_ap_ver,
                                    "" if args.full else "_min")
@@ -971,12 +1059,13 @@ def main():
           % ("tuner " if args.tuner else "", "media " if args.media else "",
              "ffmpeg " if args.ffmpeg_media else "", "font " if args.font else "",
              "rds-below " if args.rds_below else "",
-             ("album-art " if args.album_art else "") + ("homebrew" if args.homebrew else ""),
+             ("album-art " if args.album_art else "") + ("homebrew " if args.homebrew else "")
+             + ("no-pause-mute " if args.no_pause_mute else "") + ("net-shell" if args.net_shell else ""),
              "full reflash" if args.full else "minimal"))
     if args.full:
         ap_ver = build_full(args.input, args.tuner, args.media, out, resolved_ap_ver, args.force,
                             font_ttfs, args.ffmpeg_media, not args.no_debug_logs,
-                            args.rds_below, args.homebrew, args.album_art)
+                            args.rds_below, args.homebrew, args.album_art, args.no_pause_mute, args.net_shell)
     else:
         ap_ver = build_minimal(args.input, args.tuner, args.media, out, resolved_ap_ver,
                                args.force, font_ttfs, args.ffmpeg_media)

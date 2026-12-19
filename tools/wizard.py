@@ -145,6 +145,10 @@ def check_tools(ssh_host):
     for st in pending:
         wanted_tools |= STEPS[st][2]
     missing_pkgs = []
+    # the patcher runs patchelf on an SSH host instead of locally when
+    # RCD330_PATCHELF_SSH names one (see rcd330_patcher.py _patchelf); honour the
+    # same variable here so a machine without a local patchelf is not blocked
+    patchelf_ssh = os.environ.get("RCD330_PATCHELF_SSH", "").strip()
     for tool, pkg, why in (
             ("bash", "bash", "needed to run the fetch and build scripts"),
             ("patchelf", "patchelf", "needed for music formats, album art and the launcher"),
@@ -152,8 +156,12 @@ def check_tools(ssh_host):
             ("ar", "binutils", "needed to unpack the Debian packages"),
             ("tar", "tar", "needed to unpack the downloads"),
             ("xz", "xz-utils" if shutil.which("apt-get") else "xz", "needed to unpack the downloads"),
+            ("cmake", "cmake", "needed to build the fast JPEG library for the launcher"),
             ("sha256sum", "coreutils", "needed to check the downloads")):
-        if shutil.which(tool):
+        if tool == "patchelf" and not shutil.which(tool) and patchelf_ssh:
+            have.add(tool)
+            ok("patchelf  on %s over SSH (RCD330_PATCHELF_SSH; not checked here)" % patchelf_ssh)
+        elif shutil.which(tool):
             have.add(tool)
             ok(tool)
         elif tool not in wanted_tools:
@@ -325,6 +333,10 @@ def newer(src_list, out_list):
 
 
 STB = [HERE / "homebrew/stb_image.h", HERE / "homebrew/stb_truetype.h"]
+# fetched/built add-ons with no path in rcd330_patcher.py
+JPEG_SRC = ROOT / "extracted/image/libjpeg-turbo-3.0.4.tar.gz"      # tools/homebrew/fetch_libjpegturbo.sh
+JPEG_A = ROOT / "extracted/image/install/lib/libjpeg.a"            # tools/homebrew/build_libjpegturbo.sh
+DROPBEAR_SRC = ROOT / "extracted/net/dropbear-2026.95.tar.bz2"      # tools/net/fetch_dropbear.sh
 
 # name -> (what it is, command, tools needed, is-it-needed test)
 STEPS = {
@@ -343,16 +355,36 @@ STEPS = {
     "art": ("build the album art library",
             ["tools/albumart/build.sh"], {"bash", "zig"},
             lambda: newer([HERE / "albumart/albumart.c"] + STB[:1], [P.ALBUMART_SO])),
+    "jpeg_src": ("download the libjpeg-turbo source (about 2.4 MB, from github.com/libjpeg-turbo)",
+                 ["tools/homebrew/fetch_libjpegturbo.sh"], {"bash", "curl", "sha256sum"},
+                 lambda: not JPEG_SRC.is_file()),
+    "jpeg": ("build the fast JPEG library for the launcher's image viewer",
+             ["tools/homebrew/build_libjpegturbo.sh"], {"bash", "zig", "cmake"},
+             lambda: not JPEG_A.is_file()),
     "hb": ("build the launcher",
            ["tools/homebrew/build.sh"], {"bash", "zig"},
-           lambda: newer(sorted((HERE / "homebrew").glob("hb_*.[ch]")) + STB,
+           lambda: newer(sorted((HERE / "homebrew").glob("hb_*.[ch]")) + STB + [JPEG_A],
                          [P.HB_TAP_SO, P.HB_LAUNCHER])),
+    "net_src": ("download the dropbear SSH server source (about 2.4 MB, from matt.ucc.asn.au)",
+                ["tools/net/fetch_dropbear.sh"], {"bash", "curl", "sha256sum"},
+                lambda: not DROPBEAR_SRC.is_file()),
+    "net": ("build the SSH server for the remote shell",
+            ["tools/net/build.sh"], {"bash", "zig"},
+            lambda: not P.NET_DROPBEAR.is_file()),
 }
-BUILD_STEPS = {"shim", "art", "hb"}
-OPTION_STEPS = {"media": ["debian", "shim"], "art": ["art"], "hb": ["hb"]}
-# what a build step needs first; only looked at when the build itself is needed, so
-# a release zip that ships the built files asks for no compiler and no headers
-BUILD_DEPS = {"shim": ["zig"], "art": ["zig", "stb"], "hb": ["zig", "stb"]}
+# builds that take $ZIG and can run on an --ssh host. jpeg is left out on purpose:
+# build_libjpegturbo.sh has no --ssh path (it needs cmake and builds locally), and
+# the launcher build scp's the resulting libjpeg.a to the host itself.
+BUILD_STEPS = {"shim", "art", "hb", "net"}
+# net needs the launcher too (the patcher's --net-shell requires --homebrew); that is
+# handled by forcing hb on when net is chosen (see choose()), not as a step dependency.
+OPTION_STEPS = {"media": ["debian", "shim"], "art": ["art"], "hb": ["hb"], "net": ["net"]}
+# What a step needs done first; only consulted when the step itself is needed, so a
+# release zip that ships the built add-ons (but not their source tarballs) asks for no
+# compiler, no cmake and no downloads. The launcher links libjpeg, so its source and
+# build come before it; the SSH server's source comes before its build.
+BUILD_DEPS = {"shim": ["zig"], "art": ["zig", "stb"],
+              "hb": ["zig", "stb", "jpeg_src", "jpeg"], "net": ["zig", "net_src"]}
 
 
 def steps_for(option, ssh_host=None):
@@ -428,6 +460,12 @@ def choose(info, have):
            "Confirmed in a car."],
           sel["tuner"], info["hmi_stock"], "the main UI program in this file is not the stock one")
 
+    offer("nopm", "Pause no longer mutes",
+          ["On-screen pause, and a Bluetooth phone reporting 'paused' (which otherwise",
+           "silences the phone's other apps), no longer mute, and volume 0 no longer",
+           "pauses playback. Part of the standard build. Confirmed in a car."],
+          True, info["hmi_stock"], "the main UI program in this file is not the stock one")
+
     print(c("1", "  Korean / CJK font"))
     print("    Shows Korean, Chinese and Japanese track titles instead of boxes.")
     print("    Needs VW's font patch file (std_plus_pss-6.5inch_Korea_font_patch.tar),")
@@ -466,7 +504,19 @@ def choose(info, have):
           False, info["hmi_stock"] and info["has_launch"] and not b,
           "missing " + ", ".join(b) if b else "the main UI program in this file is not the stock one")
 
-    if not any((sel["media"], sel["tuner"], sel["rds"], sel["font"], sel["art"], sel["hb"])):
+    b = sorted(set(blockers("hb", have)) | set(blockers("net", have)))
+    offer("net", "Remote shell over USB Ethernet (experimental)",
+          ["Adds an SSH server, started only from the launcher's Network entry and only",
+           "when a drive carries homebrew/net/authorized_keys. Loads the firmware's own",
+           "USB Ethernet driver for ASIX AX88772 adapters. Needs, and turns on, the",
+           "launcher. For test sessions; gives root to whoever holds the key."],
+          False, info["hmi_stock"] and info["has_launch"] and not b,
+          "missing " + ", ".join(b) if b else "the main UI program in this file is not the stock one")
+    if sel["net"]:
+        sel["hb"] = True        # the patcher's --net-shell requires --homebrew
+
+    if not any((sel["media"], sel["tuner"], sel["rds"], sel["nopm"], sel["font"],
+                sel["art"], sel["hb"], sel["net"])):
         stop("Nothing was selected, so there is nothing to build.")
     return sel
 
@@ -510,7 +560,7 @@ def run(cmd, cwd):
 
 def prepare(sel, ssh_host):
     wanted = []
-    for opt in ("media", "art", "hb"):
+    for opt in ("media", "art", "hb", "net"):
         if sel[opt]:
             for s in steps_for(opt, ssh_host):
                 if s not in wanted:
@@ -587,19 +637,25 @@ def main():
         cmd.append("--tuner")
     if sel["rds"]:
         cmd.append("--rds-below")
+    if sel["nopm"]:
+        cmd.append("--no-pause-mute")
     if sel["font"]:
         cmd += ["--font", sel["font"]]
     if sel["art"]:
         cmd.append("--album-art")
     if sel["hb"]:
         cmd.append("--homebrew")
+    if sel["net"]:
+        cmd.append("--net-shell")
     if sw_ver:
         cmd += ["--sw-ver", sw_ver]
+    cmd.append("--sw-build")       # stamp the AP build number onto the on-unit label
 
     head("6. Build")
     picked = [t for k, t in (("media", "music formats"), ("tuner", "NA band plan"),
-                             ("rds", "RDS line"), ("font", "CJK font"), ("art", "album art"),
-                             ("hb", "launcher")) if sel[k]]
+                             ("rds", "RDS line"), ("nopm", "pause-no-mute"),
+                             ("font", "CJK font"), ("art", "album art"),
+                             ("hb", "launcher"), ("net", "remote shell")) if sel[k]]
     print("  Patches   : " + ", ".join(picked) + (" (debug logs)" if sel["debug"] else ""))
     print("  AP version: %s%s" % (ap_ver, ", software number %s" % sw_ver if sw_ver else ""))
     out_dir = Path(args.out_dir).expanduser().resolve()

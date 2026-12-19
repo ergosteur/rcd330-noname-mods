@@ -245,6 +245,19 @@ digits or `-`. Labels in use: `5533` = ROW bands (AP_VER 5.9.9.24), `5533NA` = N
 end-user (5.9.9.25), `5533NA-D` = NA bands debug (5.9.9.26, first debug build with the
 USB-only log loop). Longer than 8 characters is untested.
 
+**Length and the build number (emulator, 2026-12-17):** the System information screen
+shows the first **10 characters** of the label. A 32-character numbered label
+(`123456789A123456789B…`, put into `opt/stdplus.ini` and `/pss1/stdplus.ini` with
+`capture.sh --add`) is shown as `Software:123456789A` (`docs/img/sw-ver-10-characters.png`);
+`pwr_agent` and `hmi` keep running. Where the cut is made (`opt/pwr_agent`, the message
+to `opt/hmi`, or the page) is not traced. A dot displays: the patcher option `--sw-build`
+appends `.NN`, the last number of `AP_VER`, to the label, and build 5.9.9.46
+(`--sw-ver 5533NA --sw-build`) shows `Software:5533NA.46` (`docs/img/sw-ver-build.png`).
+The option refuses a result longer than 10 characters. The file name keeps the plain
+label. In the emulator the harness seeds `/pss1/stdplus.ini` from the package, so an
+`--add` of `opt/stdplus.ini` alone does not change what is shown. Not tried on a unit:
+labels longer than 6 characters, and a dot.
+
 **Not verified:** which of the two keys the PQ unit displays (both are set), whether
 the value is also reported over diagnostics, and behaviour in a car. The community
 "VariantConflictByPass" package above sets `CUSTM_PQ=VCPass`, so the field is known

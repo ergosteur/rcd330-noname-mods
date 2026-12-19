@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Cross-build the libretro cores into static ARM archives the host
+# (tools/homebrew/apps/libretro/build.sh) links. Same toolchain as the launcher: zig cc/c++,
+# static musl, armv7 soft-float. Run tools/homebrew/apps/libretro/fetch_cores.sh first.
+# See docs/libretro-emulators.md.
+#
+# Each core is built with STATIC_LINKING=1, which makes the libretro Makefile archive the
+# objects into a *.so-named ar archive (the host renames it to .a at link time). But
+# STATIC_LINKING=1 also OMITS the libretro-common helper objects (file_path, file_stream,
+# stdstring, compat_strl, ...) that RetroArch would normally provide - so this script
+# compiles exactly those and adds them to the archive, else the host link has undefined
+# symbols (fill_pathname_*, filestream_*, string_*, strlcat_retro__, ...).
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../../.." && pwd)"
+DIR="$ROOT/extracted/libretro"
+if [[ -z "${ZIG:-}" && -x "$ROOT/extracted/zig/zig" ]]; then ZIG="$ROOT/extracted/zig/zig"; fi
+ZIG="${ZIG:-zig}"
+command -v "$ZIG" >/dev/null || { echo "zig not found: run tools/fetch_zig.sh or set \$ZIG" >&2; exit 1; }
+
+TC="$DIR/tc"; mkdir -p "$TC"
+TGT="-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=soft"
+printf '#!/bin/sh\nexec "%s" cc %s "$@"\n'  "$ZIG" "$TGT" > "$TC/zigcc"
+printf '#!/bin/sh\nexec "%s" c++ %s "$@"\n' "$ZIG" "$TGT" > "$TC/zigcxx"
+printf '#!/bin/sh\nexec "%s" ar "$@"\n'     "$ZIG"        > "$TC/zigar"
+chmod +x "$TC/zigcc" "$TC/zigcxx" "$TC/zigar"
+
+# the libretro-common helpers that STATIC_LINKING drops. The exact set RetroArch would supply
+# varies by core; missing files are skipped. STD covers Gambatte/FCEUmm; snes9x2005 and gpSP
+# bundle their own under STATIC_LINKING, so they need none added.
+STD="compat/compat_posix_string compat/compat_snprintf compat/compat_strcasestr compat/compat_strl \
+ compat/fopen_utf8 encodings/encoding_utf file/file_path file/file_path_io streams/file_stream \
+ streams/file_stream_transforms string/stdstring time/rtime vfs/vfs_implementation"
+
+build_core() {   # name  srcdir  archive-name  libretro-common-reldir  helper-list  [extra-make-vars]
+    local name="$1" src="$DIR/$2" arch="$3" comm="$DIR/$2/$4" helpers="$5" extra="${6:-}"
+    [[ -d "$src" ]] || { echo "skip $name: not fetched ($src) - run fetch_cores.sh"; return 0; }
+    echo "=== building $name ==="
+    # shellcheck disable=SC2086
+    make -C "$src" platform=unix STATIC_LINKING=1 $extra CC="$TC/zigcc" CXX="$TC/zigcxx" AR="$TC/zigar" -j"$(nproc)"
+    local lrc="$src/_lrc" f o; rm -rf "$lrc"; mkdir -p "$lrc"
+    for f in $helpers; do
+        [[ -f "$comm/$f.c" ]] || continue
+        o="$lrc/$(echo "$f" | tr / _).o"
+        "$TC/zigcc" -O2 -DNDEBUG -D__LIBRETRO__ -DPATH_MAX=1024 -I"$comm/include" -c "$comm/$f.c" -o "$o"
+    done
+    [[ -n "$(ls -A "$lrc" 2>/dev/null)" ]] && "$TC/zigar" rcs "$src/$arch" "$lrc"/*.o
+    echo "built: $src/$arch ($(ls -l "$src/$arch" | awk '{print $5}') bytes)"
+}
+
+build_core gb   gambatte-libretro gambatte_libretro.so   libgambatte/libretro-common          "$STD"
+build_core nes  libretro-fceumm    fceumm_libretro.so     src/drivers/libretro/libretro-common "$STD"
+build_core snes snes9x2005          snes9x2005_libretro.so libretro-common                      ""
+# gpSP is cross-compiled (host x86-64), so force its 32-bit ARM dynarec instead of letting it
+# auto-detect the build host; it bundles its own libretro-common helpers, so none to add.
+build_core gba  gpsp               gpsp_libretro.so       libretro/libretro-common             "" "CPU_ARCH=arm HAVE_DYNAREC=1"

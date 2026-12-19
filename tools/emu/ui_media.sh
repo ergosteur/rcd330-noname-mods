@@ -11,7 +11,7 @@
 # handed over and taken back, that a run can be stopped by touch, and the one pipeline
 # that needs no device (software decode into fakesink).
 #   d1  Media test menu          d2  Audio and video info
-#   d3  tone on the media output through GStreamer, d3a through aplay, d3b default output,
+#   d3  tone on the media output through GStreamer, d3a play mode row, d3b sound output row,
 #   d3c/d3d tone on each output in turn (the emulator has the cards but no sound comes out)
 #   d4  "Test variants for the last video" before any video was opened: message
 #   p1  Files -> SD -> video/ -> the file: played at once, fails here, output shown
@@ -31,9 +31,11 @@ tap $ROW1; sleep 25; shot d2_info
 tap $BACK; sleep 2
 tap $ROW2; sleep 12; shot d3_tone_gst
 tap $BACK; sleep 2
-tap $ROW3; sleep 10; shot d3a_tone_aplay
-tap $BACK; sleep 2
-tap $ROW4; sleep 10; shot d3b_tone_default
+# row 3 is the play mode selector (ui_playmodes.sh tests the modes): one tap, shot, then on round to "one file"
+tap $ROW3; sleep 2; shot d3a_play_mode; for i in 1 2 3 4; do tap $ROW3; sleep 1; done
+# row 4 is the sound output selector: each tap takes the next output (no page change)
+tap $ROW4; sleep 2; shot d3b_output_1; tap $ROW4; sleep 2; shot d3b_output_2
+tap $ROW2; sleep 10; shot d3b_tone_chosen
 tap $BACK; sleep 2
 tap $ROW5; sleep 8; shot d3c_each_running
 sleep 30; shot d3d_each_done
