@@ -898,7 +898,7 @@ def main():
                          "(opt/hmi byte patch; re-notes/rds-pipeline.md)")
     ap.add_argument("--album-art", action="store_true",
                     help="with --full: show album art on the media page for SD / USB tracks "
-                         "(re-notes/album-art.md): the picture embedded in the file, else "
+                         "(docs/album-art.md): the picture embedded in the file, else "
                          "folder.jpg / cover.jpg / album.jpg / front.jpg (.jpeg, .png) next to "
                          "it. Adds /opt/lib/libalbumart.so and a DT_NEEDED entry for it on "
                          "usr/bin/media_player and opt/hmi (no code bytes changed). Independent "

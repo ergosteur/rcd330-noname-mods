@@ -1,37 +1,24 @@
-# Album art on the media page
+# Album art: implementation and reverse engineering
 
-Status (2026-12-16): **works on the unit** (build 5.9.9.36, photos from the owner: a cover
-from an SD track and a cover from a USB track, each filling the tile). The first car
-test (5.9.9.32) showed the cover for the first track only; cause found and fixed in
-5.9.9.35, see "First run on the unit". Patcher option
-`rcd330_patcher.py --album-art` (needs `--full`, tag `Art` in the file name), independent
-of `--homebrew`. Builds carrying it: 5.9.9.31 (baseline + `Art`), 5.9.9.32 to 5.9.9.35
+Implementation and reverse-engineering record for the `--album-art` patcher option.
+User-facing behaviour and limits are in
+[`../docs/album-art.md`](../docs/album-art.md); this file covers how hmi is made to show
+a cover (static RE of the stock binary), `libalbumart.so`'s implementation, and the unit
+and emulator test record.
+
+Confirmed working on the unit (build 5.9.9.36, photos from the owner: a cover from an SD
+track and a cover from a USB track, each filling the tile). The first car test (5.9.9.32)
+showed the cover for the first track only; cause found and fixed in 5.9.9.35, see "First
+run on the unit". Builds carrying it: 5.9.9.31 (baseline + `Art`), 5.9.9.32 to 5.9.9.35
 (baseline + `Art` + `HB`; 37 is the current one, with the album art part unchanged since 35).
 
-The study that preceded this is `re-notes/album-art-feasibility.md`. Two of its expectations
-turned out wrong when run, see "Emulator results" below.
+The study that preceded this is [`album-art-feasibility.md`](album-art-feasibility.md).
+Two of its expectations turned out wrong when run, see "Emulator results" below.
 
-![media page with covers in the emulator](img/album-art.jpg)
+![media page with covers in the emulator](../docs/img/album-art.jpg)
 
 (Run `art34`, build 5.9.9.34: embedded MP3, M4A, FLAC, a 900x500 cover, a track with no
 picture, a folder `cover.jpg`.)
-
-## Function
-
-For a track played from SD or USB, the music-note tile on the media page shows:
-
-1. the picture embedded in the file: ID3v2.2 / 2.3 / 2.4 (`PIC` / `APIC`), FLAC `PICTURE`
-   block (also behind an ID3 tag), MP4 / M4A `covr`;
-2. else a file next to the track: `folder`, `cover`, `album` or `front` with `.jpg`,
-   `.jpeg` or `.png` (lower case, capitalised or upper case);
-3. else the stock music note.
-
-JPEG and PNG. The picture is centre-cropped to the tile's square face and fills it edge
-to edge; the reflection strip under the tile is redrawn from the picture. Limits: 8 MB
-encoded, 8 megapixels decoded; larger pictures are treated as "no picture".
-
-Not handled: Ogg / Opus (base64 `METADATA_BLOCK_PICTURE` comment), ASF / WMA
-(`WM/Picture`), Bluetooth audio, iPod, CarPlay / Android Auto.
 
 ## First run on the unit (build 5.9.9.32, 2026-12-16)
 

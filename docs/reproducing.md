@@ -307,8 +307,7 @@ tools/emu/capture.sh --fw builds/<...+HB_5.9.9.NN>.tar --ui tools/emu/ui_menu.sh
 
 ## Album art (`--album-art`; emulator-tested only)
 
-See [`../re-notes/album-art.md`](../re-notes/album-art.md). Independent of `--homebrew`;
-both can be given.
+See [`album-art.md`](album-art.md). Independent of `--homebrew`; both can be given.
 
 ```sh
 tools/homebrew/fetch_stb.sh                           # stb_image.h (shared with the launcher), pinned + checksummed
