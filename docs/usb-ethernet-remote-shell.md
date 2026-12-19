@@ -11,6 +11,28 @@ remote shell during tests.
 > Superseded (2026-12-19): the earlier status said "Nothing here has been tried on the
 > unit." It has now been confirmed on the unit; see "On the unit: root shell confirmed".
 
+## Setting it up (end user)
+
+The remote shell is key-only; there are no passwords, and nothing listens unless a drive
+asks for it. On a build made with `--homebrew --net-shell`:
+
+1. Make an SSH key if you do not have one: `ssh-keygen -t ed25519`.
+2. On the USB stick or SD card, create a folder `homebrew/net/` and inside it a file
+   `authorized_keys`. Paste your **public** key into it (the contents of
+   `~/.ssh/id_ed25519.pub`), one key per line. Only these keys can log in.
+3. Plug an ASIX AX88772-family USB 10/100 Ethernet adapter into the unit's phone-port USB
+   (through a hub, so the drive stays connected too; see "Hardware" / the adapter IDs in
+   "What a first trial would consist of"), and connect it to your computer with an Ethernet
+   cable. Give your computer's wired interface a static address such as `192.168.77.1/24`.
+4. In the launcher, open the **Network** entry. It loads the driver and starts the SSH
+   server; the screen shows `READY: ssh -p 22 root@<address>` (the unit falls back to
+   `192.168.77.2` if it gets no DHCP lease), or a reason if it could not start.
+5. From your computer: `ssh root@192.168.77.2`. You get a root shell.
+
+Optional `homebrew/net/config` (lines `name=value`): `ip=`, `netmask=`, `dhcp=yes|no`,
+`port=`. The host key is kept at `homebrew/net/hostkey` (created on first start). **This
+gives a root shell to anyone holding a listed key — only enable it when you want it.**
+
 ## Summary
 
 | Part | Finding | Status |
