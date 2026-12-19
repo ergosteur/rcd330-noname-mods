@@ -31,7 +31,7 @@ Setting up a build host, the build inputs and the emulator tests are described i
 | `--full` | package the whole input with the patched components replaced; without it only the patched components are packaged (`_min` in the file name) | | |
 | `--sw-ver LABEL` | software number shown on the System information screen (the input's own number: 5532, 5624, ...); up to 8 letters, digits or `-`. `+` stands for the input's number plus one, with an optional suffix: `+NA` gives 5533NA on 5532 and 5625NA on 5624 | | |
 | `--sw-build` | appends `.NN`, the last number of `AP_VER`, to that label (`5533NA` with `AP_VER 5.9.9.46` shows as `5533NA.46`), so the build can be read on the unit; at most 10 characters in all (what the screen shows); the file name keeps the plain label |
-| `--no-pause-mute` | with `--full`: pause no longer mutes (on-screen pause; a Bluetooth phone reporting "paused", which otherwise silences the phone's other apps) and volume 0 no longer pauses; edits `opt/hmi` and `opt/bt` (`docs/mute-and-pause.md`); tag `NoPM` |
+| `--no-pause-mute` | with `--full`: pause no longer mutes (on-screen pause; a Bluetooth phone reporting "paused", which otherwise silences the phone's other apps) and volume 0 no longer pauses; edits `opt/hmi` and `opt/bt` (`re-notes/mute-and-pause.md`); tag `NoPM` |
 | `--net-shell` | with `--homebrew`: adds an SSH server (dropbear, keys only) and a script that loads the firmware's USB Ethernet driver (`opt/asix.ko`, AX88772 adapters), started from the launcher's Network entry and only when a drive has `homebrew/net/authorized_keys`; gives root access to holders of such a key, meant for test sessions (`docs/usb-ethernet-remote-shell.md`); build inputs from `tools/net/`; tag `Net`; not tried on a unit |
 | `--ap-ver X.X.X.X` | version stamped into the package; default is the stock version plus one | | |
 | `-o FILE` | output path; default is a name derived from the input and the options | | |
@@ -55,7 +55,7 @@ contained in the release zip.
 The patch forces the region index of the radio controller (Renesas RH850, "VIP") to the
 North American entry and recomputes the two image checksums that the firmware and the
 updater verify. The values were measured in the emulator on the real controller image,
-one full lap of the tuning knob per band (`docs/vip-tuner-bandplan.md`, section 8). The
+one full lap of the tuning knob per band (`re-notes/vip-tuner-bandplan.md`, section 8). The
 North American plan was also confirmed on the unit. Without `--tuner` the controller
 image is byte-identical to stock.
 

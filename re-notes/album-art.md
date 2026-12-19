@@ -8,7 +8,7 @@ test (5.9.9.32) showed the cover for the first track only; cause found and fixed
 of `--homebrew`. Builds carrying it: 5.9.9.31 (baseline + `Art`), 5.9.9.32 to 5.9.9.35
 (baseline + `Art` + `HB`; 37 is the current one, with the album art part unchanged since 35).
 
-The study that preceded this is `docs/album-art-feasibility.md`. Two of its expectations
+The study that preceded this is `re-notes/album-art-feasibility.md`. Two of its expectations
 turned out wrong when run, see "Emulator results" below.
 
 ![media page with covers in the emulator](img/album-art.jpg)
@@ -215,5 +215,5 @@ Corrections to the feasibility study:
 - Tracks that share a cover re-decode it each time.
 - Ogg and WMA embedded pictures; Exif orientation of cover pictures (ignored).
 
-Related: `docs/album-art-feasibility.md`, `docs/homebrew-launcher.md` (the other
-`DT_NEEDED` on hmi), `docs/alac-m4a-fix.md` (discoverer wrapper in `libmedia_fixes.so`).
+Related: `re-notes/album-art-feasibility.md`, `docs/homebrew-launcher.md` (the other
+`DT_NEEDED` on hmi), `re-notes/alac-m4a-fix.md` (discoverer wrapper in `libmedia_fixes.so`).

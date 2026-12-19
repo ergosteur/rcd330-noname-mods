@@ -4,7 +4,7 @@ Status: **static analysis only** (2026-12-16). Nothing here was run in the emula
 on the unit, and no firmware was changed. Sections are split into "confirmed" (seen in
 the binary) and "hypothesis / not verified".
 
-**SUPERSEDED IN PART the same day by `docs/album-art.md`**, which describes what was built
+**SUPERSEDED IN PART the same day by `re-notes/album-art.md`**, which describes what was built
 (route b) and run in the emulator. Read that first. What did not hold when run:
 
 - Section 3 and step 1 of the suggested order ("the GStreamer tag lists that pass through
@@ -217,7 +217,7 @@ kind-8 node. The statement rests on the provider callback having no media case.
 - **In `media_player`, as a URI.** The media shim already interposes
   `gst_discoverer_discover_uri(disc, uri, err)` (`tools/media_fixes_shim.c`,
   `uri_is_alac`), and `media_player` is started fresh per track and runs the discoverer
-  before playback (`docs/alac-m4a-fix.md`). The `file://` URI is the full path. This is
+  before playback (`re-notes/alac-m4a-fix.md`). The `file://` URI is the full path. This is
   the cheapest "track changed, path = X" signal and needs no new hook.
 - **On VMF, as names.** `opt/media` → hmi, group `0x2a` sub `0x02`, item `0x10`: device
   at byte 1, big-endian file-name and folder-name lengths at 2–5, file name from byte 8,
@@ -283,7 +283,7 @@ WMA through the demuxers already in the build.
   `qtdemux`, `flacparser` = `flacparse`), the discoverer uses `decodebin2`; either is
   enough, both should be checked.
 - A picture stored as a video stream instead of a tag is a different case and already
-  known to make the WMA path skip the file (`docs/wma-opensource-fix.md`). That is an
+  known to make the WMA path skip the file (`re-notes/wma-opensource-fix.md`). That is an
   encoder artefact, not what tagging tools write.
 - Large pictures: the tag buffer is held in memory by GStreamer anyway, but writing
   several MB to `/tmp` (tmpfs) per track and decoding it costs time and RAM. A size cap
@@ -423,5 +423,5 @@ mistake breaks every screen.
 - Bluetooth audio (AVRCP cover art), CarPlay / Android Auto: out of scope.
 
 Related: `docs/homebrew-launcher.md` (fb overlay, hmi `DT_NEEDED` precedent),
-`docs/alac-m4a-fix.md` (discoverer interposer), `docs/m4a-aac-ogg-decode-fix.md`
-(drop-in demuxers), `docs/rds-and-media.md`.
+`re-notes/alac-m4a-fix.md` (discoverer interposer), `re-notes/m4a-aac-ogg-decode-fix.md`
+(drop-in demuxers), `re-notes/rds-and-media.md`.

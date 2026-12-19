@@ -292,7 +292,7 @@ on 2026-12-16; part of the `--homebrew` option for now.
   and copied in one go.
 - **USB only** (`/dev/sd*`, FAT), never the SD slot: files written to the SD card by
   earlier debug builds made it unreadable for the unit once
-  (`docs/media-decode-debugging.md`). `HB_ENV_ANY=1` also accepts the SD card; that is
+  (`re-notes/media-decode-debugging.md`). `HB_ENV_ANY=1` also accepts the SD card; that is
   for the emulator, which has no USB drive.
 - **What.** Firmware ini, kernel version and command line, CPU, memory (`free`,
   `meminfo`, `vmstat`, `zoneinfo`, `slabinfo`), mounts, `df`, `du` of the top-level
@@ -357,7 +357,7 @@ Reported problems:
      shorter than 120 ms is ignored.
   If neither is it, the next step is the hardware overlay plane (`/dev/fb1`,
   `DISP3 FG`), which hmi's drawing cannot touch.
-- **Album art only for the first track**: `/tmp` full, see `docs/album-art.md`.
+- **Album art only for the first track**: `/tmp` full, see `re-notes/album-art.md`.
 
 Emulator check of 5.9.9.35 (run `hb35`, full `ui_menu.sh`, with a `/dev/shm` created at
 boot so the unit's file locations are used): every row of the 5.9.9.30 table below still
@@ -814,7 +814,7 @@ and neither the software-decode variant nor the decode-speed entries.
 The unit has nothing that converts the MP4 layout to a byte stream: no `h264parse`
 (`/usr/lib/gstreamer-0.10` and `/opt/gstplugins` listed from the unit dump), and
 Freescale's own MP4 demuxer `aiurdemux` does not work in this firmware
-(`docs/m4a-aac-ogg-decode-fix.md`). The launcher therefore converts
+(`re-notes/m4a-aac-ogg-decode-fix.md`). The launcher therefore converts
 (`tools/homebrew/hb_mp4.h`):
 
 - `mp4_probe()` reads `moov` and takes the first video track whose sample description
@@ -1351,7 +1351,7 @@ hypothesis:
   repackages H.264-from-MP4 to Annex-B/AVI (`hb_mp4.h`) before `vpudec`.
 - Other ideas discussed, not started: a libretro frontend, USB gamepad (kernel has
   `usbhid`, no `xpad`, no `joydev`; no Bluetooth stack in the kernel). Album art:
-  `docs/album-art-feasibility.md`.
+  `re-notes/album-art-feasibility.md`.
 
 ## Environment dump from the unit (build 5.9.9.36) and build 5.9.9.38
 

@@ -69,7 +69,7 @@
  *    interposition, no .bss pokes, nothing that assumes media_player's
  *    binary layout. Still, given the history, any build that patches
  *    opt/hmi gets validated booting in the QEMU emulator (which does
- *    render the real HMI, see docs/findings.md) before ever being flashed
+ *    render the real HMI, see re-notes/findings.md) before ever being flashed
  *    to real hardware.
  *
  * 6. opt/media (the VMF media/browse service) diagnostics, gated on
@@ -463,7 +463,7 @@ static void force_race_logs(void)
  */
 /* ---- 5. ALAC-in-M4A -------------------------------------------------------
  * media_player cannot play Apple Lossless for two independent reasons
- * (docs/alac-m4a-fix.md):
+ * (re-notes/alac-m4a-fix.md):
  *   a) its GstDiscoverer pre-scan autoplugs Freescale aiurdemux (highest rank)
  *      for MP4, whose parser errors out on ALAC -> discoverer result ERROR ->
  *      media_player gives up before building any playback pipeline;

@@ -12,7 +12,7 @@ Related documents: [firmware-5532-vs-5624.md](firmware-5532-vs-5624.md) (static 
 of the two stock packages), [firmware-packages.md](firmware-packages.md),
 [vip-tuner-bandplan.md](vip-tuner-bandplan.md), [rds-pipeline.md](rds-pipeline.md),
 [enumeration-gate.md](enumeration-gate.md), [album-art.md](album-art.md),
-[homebrew-launcher.md](homebrew-launcher.md), [reproducing.md](reproducing.md).
+[homebrew-launcher.md](../docs/homebrew-launcher.md), [reproducing.md](../docs/reproducing.md).
 
 ## Summary
 
@@ -223,7 +223,7 @@ and `sd_homebrew.img`.
 | Album art, embedded picture on `sd_all7.img` | `p5624_full_sd` | 8.8.9.51 | cover and tags shown on the media page |
 | Homebrew launcher (`--homebrew`) | `p5624_full_menu` (`ui_menu.sh`) | 8.8.9.51 | menu opened by the key chord, viewer, file browser, system info, test card, idle exit and key exits all ran; launcher log has every session opened and closed, no error line. 33 of 46 screenshots pixel-equal to the v0.1.0 reference (`na_hb`, build 5.9.9.41); the 13 others (`e1`, `f7`, `k2`, `m2`, `m3`, `m4`, `m5`, `m8`, `m10`, `r2`, `v1`, `v2`, `v6`) were not compared one by one: the launcher binary is newer than that reference (its menu has the added "Media test" entry, seen in `m2`), and it is the same binary as in 5.9.9.45 |
 
-The stock baseline matches the earlier stock 5624 run recorded in `reproducing.md`
+The stock baseline matches the earlier stock 5624 run recorded in `docs/reproducing.md`
 (`upshim5624mp3`). Which file the dropped second item is was not determined in either run.
 
 ## Not tested

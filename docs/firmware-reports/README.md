@@ -120,7 +120,7 @@ evidence.
 |---|---|---|
 | Base for patches, newest programs | 5532 | Newest vendor application tree; 5624 is the same |
 | Reference for an unmodified 2017 state | "auto210" (except its UI program) and 5614 (for the 2017-05-15 programs) | Least community editing |
-| Wireless CarPlay USB adapters | open | 5614, 5516, "auto210" and Škoda 5606 load the gadget module `g_iap_ncm_eap.ko` (iAP with two endpoints, network, External Accessory interface for CarLife on iOS); 5518 and 5532 load a `g_iap_ncm_audio.ko` that, despite its name, presents only iAP (three endpoints) and network; 5314 loads an older build of it that does include USB audio. Details: [../usb-gadget-modules.md](../usb-gadget-modules.md). **Hypothesis, not verified:** this is what the adapter reports about 5614 reflect. If so, the module and one line of `opt/launch.sh` could be carried into a 5532-based build. Untested |
+| Wireless CarPlay USB adapters | open | 5614, 5516, "auto210" and Škoda 5606 load the gadget module `g_iap_ncm_eap.ko` (iAP with two endpoints, network, External Accessory interface for CarLife on iOS); 5518 and 5532 load a `g_iap_ncm_audio.ko` that, despite its name, presents only iAP (three endpoints) and network; 5314 loads an older build of it that does include USB audio. Details: [../usb-gadget-modules.md](../../re-notes/usb-gadget-modules.md). **Hypothesis, not verified:** this is what the adapter reports about 5614 reflect. If so, the module and one line of `opt/launch.sh` could be carried into a 5532-based build. Untested |
 | Nothing gained | 5515 V2, 5624 | Relabels |
 
 ## How the updater treats labels
@@ -150,7 +150,7 @@ Consequences, none tested on a unit:
 - 5532 remains the recommended input. Builds of the patcher keep the input's `UBOOT_VER` and
   `UIMAGE_VER`, so on a unit running 5532 the boot loader and kernel are not rewritten; on a
   unit running a package with other labels (5624, 5518, 5614) they are.
-- All patches apply to 5624 unchanged ([../patches-on-5624.md](../patches-on-5624.md)). For
+- All patches apply to 5624 unchanged ([../patches-on-5624.md](../../re-notes/patches-on-5624.md)). For
   5518 the radio controller image, `opt/media`, the media player and its configuration are
   the 5532 files, while `opt/hmi` differs. For 5614 see the table in [5614.md](5614.md).
 - According to [overlay-packages.md](overlay-packages.md), the font installed by `--font`

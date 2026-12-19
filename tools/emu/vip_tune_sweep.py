@@ -5,7 +5,7 @@
 
 Uses rcd330-fw's VIP control port: "TUNER_TRACE 1" makes it print each IPCL tuner
 frame as "EVT TUNER <hex>"; item 0x3d is [0x3d, freq_lo, freq_hi, ps[8], band, ...]
-(docs/rds-pipeline.md). Prints one line per distinct (band, frequency) in order.
+(re-notes/rds-pipeline.md). Prints one line per distinct (band, frequency) in order.
 """
 import socket, sys, time
 

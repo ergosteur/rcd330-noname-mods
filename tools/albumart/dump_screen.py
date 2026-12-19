@@ -3,7 +3,7 @@
     dump_screen.py <stock opt/hmi> <screen id, e.g. 0x52>
 
 Uses rcd330-fw's table loader (RCD330_FW, default ~/github/rcd330-fw). This is how the
-media page's cover tile was located (docs/album-art.md).
+media page's cover tile was located (re-notes/album-art.md).
 """
 import os, sys, struct
 sys.path.insert(0, os.path.join(os.environ.get('RCD330_FW', os.path.expanduser('~/github/rcd330-fw')), 'src/hmi/tools'))

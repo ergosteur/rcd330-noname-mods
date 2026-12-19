@@ -5,7 +5,7 @@
 # (-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=soft). SIMD is off on purpose: the
 # win is scale-on-decode, not NEON, and NEON asm under a soft-float ABI is a portability
 # headache. Output: extracted/image/install/{lib/libjpeg.a, include/*.h}. See
-# docs/image-viewer-jpeg.md. Run tools/homebrew/fetch_libjpegturbo.sh first.
+# re-notes/image-viewer-jpeg.md. Run tools/homebrew/fetch_libjpegturbo.sh first.
 #   tools/homebrew/build_libjpegturbo.sh        # uses $ZIG, or extracted/zig/zig, or `zig`
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

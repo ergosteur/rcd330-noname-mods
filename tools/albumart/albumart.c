@@ -1,4 +1,4 @@
-/* libalbumart.so: album art on the media page (docs/album-art.md).
+/* libalbumart.so: album art on the media page (re-notes/album-art.md).
  *
  * One library, loaded through a DT_NEEDED entry by two stock programs
  * (rcd330_patcher.py --album-art); what it does depends on the process it is in.

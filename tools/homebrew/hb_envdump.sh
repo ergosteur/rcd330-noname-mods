@@ -12,7 +12,7 @@
 # memory (/dev/shm, or /tmp where there is none) and written to the drive in one go.
 #
 # USB only (/dev/sd*), never the SD slot: files written to the SD card by earlier debug
-# builds made it unreadable for the unit once (docs/media-decode-debugging.md).
+# builds made it unreadable for the unit once (re-notes/media-decode-debugging.md).
 # HB_ENV_ANY=1 also accepts the SD card; that is for the emulator, which has no USB drive.
 #
 # Everything here only reads. Nothing personal is collected on purpose (no phone book,

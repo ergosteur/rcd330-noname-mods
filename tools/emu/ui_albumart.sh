@@ -1,4 +1,4 @@
-# capture.sh --ui scenario for album art (docs/album-art.md), with the SD image from
+# capture.sh --ui scenario for album art (re-notes/album-art.md), with the SD image from
 # tools/albumart/make_test_sd.sh and a firmware built with the patcher's --album-art:
 #   tools/emu/capture.sh --fw builds/<...+Art_...>.tar --ui tools/emu/ui_albumart.sh \
 #       test-media/sd/sd_albumart.img <tag>

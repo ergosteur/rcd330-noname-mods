@@ -109,7 +109,7 @@ first builds with the stripped `libmedia_fixes.so` and `libhb_tap.so`. Emulator
 (`EMU_VIP=real`), each build: `ui_menu.sh` (45 of 46 screenshots equal to the 5.9.9.38
 reference; the one that differs is the logs page, which shows timestamps), `ui_albumart.sh`
 (15 of 15 equal to the 5.9.9.34 reference, 5 tiles written), and the FM and AM tuning
-laps (`docs/vip-tuner-bandplan.md`, section 8). No crash in any run. Screenshots and logs:
+laps (`re-notes/vip-tuner-bandplan.md`, section 8). No crash in any run. Screenshots and logs:
 `test-media/screenshots/v0.1.0/`. Not yet on the unit.
 
 **macOS.** The same zip on macOS 27.2.1 (Apple silicon, Homebrew Python 3.15.2): the
@@ -158,7 +158,7 @@ unchanged (`prebuilt.json` identical to v0.1.1); 5.9.9.41 rebuilt from this zip 
 **5.9.9.43** (2026-12-16): 5.9.9.41 plus the launcher's media test
 (`docs/homebrew-launcher.md`, "Media test"); emulator scenario
 `tools/emu/ui_media.sh` with a card made by
-`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. 5.9.9.44 adds AVI and raw H.264 routes, a software-decode variant and counters to that test (first unit run of 5.9.9.43: sound works, the hardware decoder fails on H.264 from MP4). The stripped libraries are confirmed on the unit with 5.9.9.43. Unit run of 5.9.9.44: the hardware decoder plays H.264 from raw files and AVI and MPEG-4/MJPEG from MP4/MOV. 5.9.9.45 converts H.264 from MP4 to a byte stream in the launcher (`tools/homebrew/hb_mp4.h`, a new source file of the launcher, built by `tools/homebrew/build.sh`; emulator scenario `tools/emu/ui_media_feed.sh` with the same SD image). Unit run of 5.9.9.45: the converted stream is accepted, 720p and 1080p drop frames. 5.9.9.46 (built with `--sw-build` in addition to the baseline options) sends the video through the pipe as an AVI stream (`hb_launcher --avi`), adds a sound output row to the Media test menu (default `plughw:1,1`) and shows label and build in the launcher's title. 5.9.9.47 = 5.9.9.46 plus `--no-pause-mute`. 5.9.9.48 = the 5.9.9.47 options with play modes in the launcher (one file, repeat one file, folder, repeat folder, shuffle folder; emulator scenario `tools/emu/ui_playmodes.sh`, whose header gives the SD image to make with `tools/emu/make_sd.sh`). 5.9.9.49 = the 5.9.9.48 options plus `--net-shell` (SSH server and USB Ethernet script, `docs/usb-ethernet-remote-shell.md`): run `tools/net/fetch_dropbear.sh` (dropbear 2026.95 source, pinned SHA-256, to `extracted/net/`) and `tools/net/build.sh [--ssh HOST]` (zig, static musl, output `extracted/net/dropbearmulti`) first; emulator scenario `tools/emu/ui_net.sh`. 5.9.9.50 = the 5.9.9.49 options plus the launcher's app loader (an "Apps" menu entry that runs an executable from a drive at `homebrew/apps/<name>/`, see `docs/running-homebrew-apps.md`) and `--app` mode; a first app `hb_inputtest` (a touch/keypad/dial diagnostic, `tools/homebrew/hb_inputtest.c`, built by `tools/homebrew/build.sh` and placed on a drive, not in the firmware). Emulator scenarios `tools/emu/ui_apps.sh` (loader + inputtest) and `tools/emu/ui_apps_dev.sh` (a drive copy of the launcher run via `--app`); both use an SD image built with `tools/emu/make_sd.sh` carrying `homebrew/apps/inputtest/` and `homebrew/apps/launcherdev/` (see each scenario's header). Unit run of 5.9.9.50 (2026-12-18, the first unit run of the `--avi` feed): video plays at full frame rate 360p through 1080p/12M (H.264 via on-the-fly MP4→AVI, MPEG-4 and MJPEG straight from `qtdemux`) — the 5.9.9.45 720p/1080p frame drops were the `--annexb` feed, now fixed; the app loader and `--app` ran on the unit (apps copied to `/dev/shm` and exec'd, clean exit); audio outputs mapped (`0,0`/`0,2` main music, `0,3`/`0,4` dead, `0,1`/`1,1`/`1,2` fixed-rate aux). See `docs/homebrew-launcher.md` "Fourth run of the media test on the unit". 5.9.9.51 = the 5.9.9.50 options with the launcher menu reordered (Files, Apps, Network, Media test, System info, Environment dump to USB, Display test card; the standalone Image viewer entry removed, since pictures are opened from Files; "Test card" renamed "Display test card"; Environment dump moved to second-last) and the idle timeout removed (default now `0` = never, so the menu stays up until Back or a close key; `--idle S` with a positive value still times out) — both in `tools/homebrew/hb_launcher.c`; plus the fixed `tools/net/hb_net.sh` baked in (Apple-VID iAP `force_bind_asix` grab, `authorized_keys` staged in `/dev/hbnet`, dropbear `-D`/no-`-E`), so the launcher's built-in Network entry works without the netshell drive app — see `docs/usb-ethernet-remote-shell.md` and `docs/homebrew-launcher.md` "Build 5.9.9.51". Package 221,470,720 bytes, label `5533NA.51`, sha256 `b213f43782bd1826d58fce18e31b4aedbecfc16d50d7ca67af784c0718450216`. 5.9.9.52 = 5.9.9.51 with the `tools/net/hb_net.sh` dropbear std-fd-detach fix (commit `761b376`: the `dropbear` invocation now uses `</dev/null >>"$S/dropbear.log" 2>&1` in place of `2>>"$S/dropbear.log"`) so the launcher's built-in Network entry no longer hangs on "Starting..." — everything else (launcher/menu, idle, options) identical to 5.9.9.51; see `docs/usb-ethernet-remote-shell.md` ("On the unit", finding 4). Package 221,470,720 bytes, label `5533NA.52`, sha256 `a1489ce60bec6869b82a507420fd0bd84a6afdb27d873ba036a98f5504f43240`. 5.9.9.53 = 5.9.9.52 with the launcher improvements made after .52 rolled in: the image viewer decodes JPEG via libjpeg-turbo (scale-on-decode, `docs/image-viewer-jpeg.md`; needs `tools/homebrew/fetch_libjpegturbo.sh` + `build_libjpegturbo.sh` built first), the video/media sound default changed `plughw:1,1` -> `plughw:0,2` (ESAI via the i.MX6 hardware ASRC, the stock media path), and the PHONE+SETUP "home" chord (the launcher returns to its menu only on that chord, freeing the individual keys for apps). Package 221,685,760 bytes, label `5533NA.53`, sha256 `8e48227a2856d52a11ab57a9f124e33bf050795519ea7ab20b0af28fab90d83d`. Intended as the v0.2.0 release candidate, pending car confirmation. Next AP version: 5.9.9.54.
+`tools/emu/make_sd.sh <img> <video.mp4>:video/short.mp4`. 5.9.9.44 adds AVI and raw H.264 routes, a software-decode variant and counters to that test (first unit run of 5.9.9.43: sound works, the hardware decoder fails on H.264 from MP4). The stripped libraries are confirmed on the unit with 5.9.9.43. Unit run of 5.9.9.44: the hardware decoder plays H.264 from raw files and AVI and MPEG-4/MJPEG from MP4/MOV. 5.9.9.45 converts H.264 from MP4 to a byte stream in the launcher (`tools/homebrew/hb_mp4.h`, a new source file of the launcher, built by `tools/homebrew/build.sh`; emulator scenario `tools/emu/ui_media_feed.sh` with the same SD image). Unit run of 5.9.9.45: the converted stream is accepted, 720p and 1080p drop frames. 5.9.9.46 (built with `--sw-build` in addition to the baseline options) sends the video through the pipe as an AVI stream (`hb_launcher --avi`), adds a sound output row to the Media test menu (default `plughw:1,1`) and shows label and build in the launcher's title. 5.9.9.47 = 5.9.9.46 plus `--no-pause-mute`. 5.9.9.48 = the 5.9.9.47 options with play modes in the launcher (one file, repeat one file, folder, repeat folder, shuffle folder; emulator scenario `tools/emu/ui_playmodes.sh`, whose header gives the SD image to make with `tools/emu/make_sd.sh`). 5.9.9.49 = the 5.9.9.48 options plus `--net-shell` (SSH server and USB Ethernet script, `docs/usb-ethernet-remote-shell.md`): run `tools/net/fetch_dropbear.sh` (dropbear 2026.95 source, pinned SHA-256, to `extracted/net/`) and `tools/net/build.sh [--ssh HOST]` (zig, static musl, output `extracted/net/dropbearmulti`) first; emulator scenario `tools/emu/ui_net.sh`. 5.9.9.50 = the 5.9.9.49 options plus the launcher's app loader (an "Apps" menu entry that runs an executable from a drive at `homebrew/apps/<name>/`, see `docs/running-homebrew-apps.md`) and `--app` mode; a first app `hb_inputtest` (a touch/keypad/dial diagnostic, `tools/homebrew/hb_inputtest.c`, built by `tools/homebrew/build.sh` and placed on a drive, not in the firmware). Emulator scenarios `tools/emu/ui_apps.sh` (loader + inputtest) and `tools/emu/ui_apps_dev.sh` (a drive copy of the launcher run via `--app`); both use an SD image built with `tools/emu/make_sd.sh` carrying `homebrew/apps/inputtest/` and `homebrew/apps/launcherdev/` (see each scenario's header). Unit run of 5.9.9.50 (2026-12-18, the first unit run of the `--avi` feed): video plays at full frame rate 360p through 1080p/12M (H.264 via on-the-fly MP4→AVI, MPEG-4 and MJPEG straight from `qtdemux`) — the 5.9.9.45 720p/1080p frame drops were the `--annexb` feed, now fixed; the app loader and `--app` ran on the unit (apps copied to `/dev/shm` and exec'd, clean exit); audio outputs mapped (`0,0`/`0,2` main music, `0,3`/`0,4` dead, `0,1`/`1,1`/`1,2` fixed-rate aux). See `docs/homebrew-launcher.md` "Fourth run of the media test on the unit". 5.9.9.51 = the 5.9.9.50 options with the launcher menu reordered (Files, Apps, Network, Media test, System info, Environment dump to USB, Display test card; the standalone Image viewer entry removed, since pictures are opened from Files; "Test card" renamed "Display test card"; Environment dump moved to second-last) and the idle timeout removed (default now `0` = never, so the menu stays up until Back or a close key; `--idle S` with a positive value still times out) — both in `tools/homebrew/hb_launcher.c`; plus the fixed `tools/net/hb_net.sh` baked in (Apple-VID iAP `force_bind_asix` grab, `authorized_keys` staged in `/dev/hbnet`, dropbear `-D`/no-`-E`), so the launcher's built-in Network entry works without the netshell drive app — see `docs/usb-ethernet-remote-shell.md` and `docs/homebrew-launcher.md` "Build 5.9.9.51". Package 221,470,720 bytes, label `5533NA.51`, sha256 `b213f43782bd1826d58fce18e31b4aedbecfc16d50d7ca67af784c0718450216`. 5.9.9.52 = 5.9.9.51 with the `tools/net/hb_net.sh` dropbear std-fd-detach fix (commit `761b376`: the `dropbear` invocation now uses `</dev/null >>"$S/dropbear.log" 2>&1` in place of `2>>"$S/dropbear.log"`) so the launcher's built-in Network entry no longer hangs on "Starting..." — everything else (launcher/menu, idle, options) identical to 5.9.9.51; see `docs/usb-ethernet-remote-shell.md` ("On the unit", finding 4). Package 221,470,720 bytes, label `5533NA.52`, sha256 `a1489ce60bec6869b82a507420fd0bd84a6afdb27d873ba036a98f5504f43240`. 5.9.9.53 = 5.9.9.52 with the launcher improvements made after .52 rolled in: the image viewer decodes JPEG via libjpeg-turbo (scale-on-decode, `re-notes/image-viewer-jpeg.md`; needs `tools/homebrew/fetch_libjpegturbo.sh` + `build_libjpegturbo.sh` built first), the video/media sound default changed `plughw:1,1` -> `plughw:0,2` (ESAI via the i.MX6 hardware ASRC, the stock media path), and the PHONE+SETUP "home" chord (the launcher returns to its menu only on that chord, freeing the individual keys for apps). Package 221,685,760 bytes, label `5533NA.53`, sha256 `8e48227a2856d52a11ab57a9f124e33bf050795519ea7ab20b0af28fab90d83d`. Intended as the v0.2.0 release candidate, pending car confirmation. Next AP version: 5.9.9.54.
 
 **Unit state on 2026-12-16 (full dump with upstream's dumper package).** The unit runs
 5.9.9.38, not 5.9.9.39/40 as assumed above; all files of that build match by hash. The
@@ -171,7 +171,7 @@ obtained on this unit may depend on them (a pipeline without `GST_PLUGIN_PATH` s
 
 A general reference of the unit's live runtime environment (kernel, board, flash
 layout, framebuffers, input devices, `/opt` inventory, running processes, interrupts,
-and the dev/RE tools present on the unit) is in `docs/unit-runtime-reference.md`.
+and the dev/RE tools present on the unit) is in `re-notes/unit-runtime-reference.md`.
 
 ## 1. Build inputs for `--ffmpeg-media`
 
@@ -233,7 +233,7 @@ must contain the same set unless the owner asks for a variant:
 | `--rds-below` | `RDSline` | RDS station name on the line below the frequency |
 | `--sw-ver 5533NA` | `5533NA` in the name | "Software" label (`5533NA-D` for the debug build, `5533` for rest-of-world) |
 | `--sw-build` | (none) | appends `.NN` from `AP_VER` to the "Software" label (`5533NA.46`), at most 10 characters |
-| `--no-pause-mute` | `NoPM` | pause does not mute, volume 0 does not pause (`opt/hmi`, `opt/bt`; `docs/mute-and-pause.md`) |
+| `--no-pause-mute` | `NoPM` | pause does not mute, volume 0 does not pause (`opt/hmi`, `opt/bt`; `re-notes/mute-and-pause.md`) |
 | `--full` | | full reflash package |
 | `--no-debug-logs` | | end-user build; leave it out for the debug build (`DBG-` in the name) |
 
@@ -292,12 +292,12 @@ scripts are not usable on native Windows (bash). WSL: still not tested.
 used so far is 5.9.9.40 (5.9.9.22 = end-user build without `--tuner`, i.e. stock ROW radio bands;
 5.9.9.30 = baseline plus `--homebrew`; 5.9.9.31 = baseline plus `--album-art`; 5.9.9.32 to 39 = both; 5.9.9.40 = one-off rest-of-world variant of 39).
 `--sw-ver 5533` (up to 8 letters/digits/`-`; keep the package filename at 100 characters or fewer, the unit's updater refused longer names) changes the "Software" number on the unit's System information
-screen (stock 5532; see `docs/firmware-packages.md`). 5.9.9.23 = NA end-user build with it.
+screen (stock 5532; see `re-notes/firmware-packages.md`). 5.9.9.23 = NA end-user build with it.
 
 **Debug vs end-user builds.** By default `--ffmpeg-media` produces a *debug* build
 (`…ffmpeg-dbglog…`): GStreamer and stdout/stderr logs for `media_player`, `opt/hmi`
 and `opt/media` are written to `/tmp/gst_logs` and copied to any inserted USB
-stick (never the SD slot, see `docs/media-decode-debugging.md`) — the build to use when something fails in the car. Add `--no-debug-logs` for an
+stick (never the SD slot, see `re-notes/media-decode-debugging.md`) — the build to use when something fails in the car. Add `--no-debug-logs` for an
 *end-user* build (`…ffmpeg…`): same playback fixes, no logging, no log-copy loop,
 and `opt/hmi` stays byte-identical to stock unless `--rds-below` is given (`opt/media` gets only its byte
 patches). The switch inside the shim is the marker file
@@ -305,7 +305,7 @@ patches). The switch inside the shim is the marker file
 since the unit refuses to install the version it already has.
 
 Add `--rds-below` to show the RDS station name under the frequency on the radio
-page instead of replacing it (`docs/rds-pipeline.md`).
+page instead of replacing it (`re-notes/rds-pipeline.md`).
 
 In the emulator, an end-user build prints no GStreamer logs, so judge it by the
 HMI lines (`ERROR_TYPE_RET`, `PLAYTIME`) and screenshots; to see the pipeline add
@@ -347,7 +347,7 @@ tools/emu/capture.sh --fakesink --gst-logs --post 240 test-media/sd/all.img myta
 
 - `--ui FILE` replaces the default Source → SD sequence with a bash snippet that
   can call `shot`, `tap` and `vip`. `tools/emu/ui_tuner.sh` opens the radio page and
-  tunes simulated RDS stations (used for `--rds-below`, see `docs/rds-pipeline.md`).
+  tunes simulated RDS stations (used for `--rds-below`, see `re-notes/rds-pipeline.md`).
 - With no `--fw`, `capture.sh` tests the newest `builds/*.tar` (minimal `*_min.tar` packages excluded); pass
   `--fw <tar>` for a specific one. The tar is staged into the emulator's cache
   on first use (`rcd330-fw/tools/build_rootfs.sh`), so what runs is exactly what
@@ -363,7 +363,7 @@ tools/emu/capture.sh --fakesink --gst-logs --post 240 test-media/sd/all.img myta
   (console incl. all GStreamer logs), `s0…s4` screenshots, `gdb.log`, `marks`.
 - For live breakpoints pass a gdb command file as the third argument
   (`tools/emu/gdb_mediatype.cmds` is an example). Batch mode only; see
-  `docs/enumeration-gate.md` for why.
+  `re-notes/enumeration-gate.md` for why.
 
 **Reading a run.** One `media_player` process per track; its pid is the second
 column of the GStreamer lines. Useful greps on `serial.clean`:
@@ -375,7 +375,7 @@ column of the GStreamer lines. Useful greps on `serial.clean`:
 clock-paced: a track "plays" in a few seconds, so this proves the decode chain,
 not real-time behaviour). The vendor decoder `beepdec` has no pads because
 `/usr/share/beep_registry.arm12.cf` is not in the firmware tar
-(`docs/wma-opensource-fix.md`). SD images must be a power-of-two size
+(`re-notes/wma-opensource-fix.md`). SD images must be a power-of-two size
 (`make_sd.sh` handles it). The emulated kernel occasionally oopses in
 `disp_work_func`; rerun.
 
@@ -681,7 +681,7 @@ Tools added while tracing this (all emulator-side):
 ## Homebrew launcher (`--homebrew`; emulator-tested only)
 
 See `docs/homebrew-launcher.md`; the image viewer's JPEG decode path is in
-`docs/image-viewer-jpeg.md`.
+`re-notes/image-viewer-jpeg.md`.
 
 ```sh
 tools/homebrew/fetch_stb.sh                           # stb_image.h + stb_truetype.h, pinned + checksummed
@@ -706,7 +706,7 @@ tools/emu/capture.sh --fw builds/<...+HB_5.9.9.NN>.tar --ui tools/emu/ui_menu.sh
   `tools/homebrew/build_libjpegturbo.sh` (cmake + zig cc, static `extracted/image/install/lib/libjpeg.a`),
   both gitignored. `build.sh` links it and defines `HB_HAVE_JPEGTURBO` when present;
   without it JPEG falls back to `stb_image` (full-resolution decode, slow). See
-  `docs/image-viewer-jpeg.md`.
+  `re-notes/image-viewer-jpeg.md`.
 - `build.sh` writes `extracted/homebrew/libhb_tap.so` (glibc 2.13 target, same flags as
   `tools/build_shim.sh`) and `extracted/homebrew/hb_launcher` (static, `arm-linux-musleabi`).
   It needs no firmware: the UI font is read from the unit at run time.
@@ -747,7 +747,7 @@ tools/emu/capture.sh --fw builds/<...+HB_5.9.9.NN>.tar --ui tools/emu/ui_menu.sh
 
 ## Album art (`--album-art`; emulator-tested only)
 
-See `docs/album-art.md`. Independent of `--homebrew`; both can be given.
+See `re-notes/album-art.md`. Independent of `--homebrew`; both can be given.
 
 ```sh
 tools/homebrew/fetch_stb.sh                           # stb_image.h (shared with the launcher), pinned + checksummed

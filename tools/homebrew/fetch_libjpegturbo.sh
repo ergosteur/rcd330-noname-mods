@@ -2,7 +2,7 @@
 # Fetch the libjpeg-turbo source at a pinned release and verify it (BSD-style licence, see
 # LICENSE.md in the archive). Kept out of git: extracted/image/. Build it with
 # tools/homebrew/build_libjpegturbo.sh, which produces a static ARM libjpeg.a the launcher
-# links for fast JPEG viewing (scale-on-decode). See docs/image-viewer-jpeg.md.
+# links for fast JPEG viewing (scale-on-decode). See re-notes/image-viewer-jpeg.md.
 #   https://libjpeg-turbo.org/
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

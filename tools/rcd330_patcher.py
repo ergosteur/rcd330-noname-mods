@@ -74,7 +74,7 @@ HB_LICENSES_DIR = REPO_ROOT / "tools/licenses/homebrew"
 NET_DROPBEAR = REPO_ROOT / "extracted/net/dropbearmulti"
 NET_SH = REPO_ROOT / "tools/net/hb_net.sh"
 NET_LICENSES_DIR = REPO_ROOT / "tools/licenses/net"
-# --album-art (docs/album-art.md): built by tools/albumart/build.sh
+# --album-art (re-notes/album-art.md): built by tools/albumart/build.sh
 ALBUMART_SO = REPO_ROOT / "extracted/albumart/libalbumart.so"
 ALBUMART_LICENSES_DIR = REPO_ROOT / "tools/licenses/albumart"
 # Appended to opt/launch.sh. Both are separate background processes that pwr_agent does
@@ -108,11 +108,11 @@ MEDIA_PATCHES = [
     (0x15CC0, bytes.fromhex("03020000"), bytes.fromhex("ff070000")),
     # vaddr 0x24b90, RACE formats-present -> media-type translator: `tst r3,#8` (aac
     # only) -> `tst r3,#0x38` (aac|m4a|m4b). Without it a drive holding only .m4a
-    # reports "no playable files" (docs/enumeration-gate.md).
+    # reports "no playable files" (re-notes/enumeration-gate.md).
     (0x1CB90, bytes.fromhex("080013e3"), bytes.fromhex("380013e3")),
 ]
 
-# opt/hmi tuner page (docs/rds-pipeline.md). VTunerMainPage::UpdateStationInfo,
+# opt/hmi tuner page (re-notes/rds-pipeline.md). VTunerMainPage::UpdateStationInfo,
 # vaddr 0x1222a0: `beq 0x122628` taken when GetRegionMode() == 2 (North America),
 # where the RDS station name replaces the frequency in the large field. NOP it so
 # every region uses the other layout: frequency always in the large field, station
@@ -122,7 +122,7 @@ HMI_RDS_BELOW_PATCHES = [
     (0x11A2A0, bytes.fromhex("e000000a"), bytes.fromhex("0000a0e1")),
 ]
 
-# --no-pause-mute (docs/mute-and-pause.md): the stock software ties pause and mute
+# --no-pause-mute (re-notes/mute-and-pause.md): the stock software ties pause and mute
 # together. opt/hmi sends a mute request after a pause (on-screen button, browser,
 # iPod path) and when a Bluetooth phone reports "paused" (which silences every other
 # app on the phone); opt/bt asks for a source mute on a repeated paused/stopped report;
@@ -320,7 +320,7 @@ def load_font_ttfs(font_tar):
 # (ABI-mismatched with soft-float aiurdemux) and mfw_aacdecoder is broken, so
 # m4a/ogg/AAC fail to play; MP3 works because it already uses ffdec_mp3. gst-ffmpeg
 # ships ALAC/AAC/vorbis decoders + mov/ogg demuxers compiled in. See
-# docs/findings.md / project memory. NOTE: ALAC-in-m4a still needs a decoder-by-
+# re-notes/findings.md / project memory. NOTE: ALAC-in-m4a still needs a decoder-by-
 # codec change (media_player's m4a case has one decoder slot); not fixed here.
 RACE_CFG_MEMBER = "etc/race_mp_config.xml"
 # gst-ffmpeg does NOT wrap the mov/ogg demuxers (it defers to GStreamer's native
@@ -345,7 +345,7 @@ FFMPEG_MEDIA_EDITS = [
     # when platform == "freescale" (strcmp at 0x1914c). Under opensource aiurdemux
     # therefore gets no caps, never picks its ASF parser, and the pipeline hangs in
     # PAUSED. Route WMA through the stock libgstasf.so asfdemux (needs no caps) and
-    # the gst-ffmpeg WMA decoders instead. See docs/wma-opensource-fix.md.
+    # the gst-ffmpeg WMA decoders instead. See re-notes/wma-opensource-fix.md.
     ("universal_demuxer", "aiurdemux", "asfdemux"),
     ("asf_demuxer", "aiurdemux", "asfdemux"),  # not used for .wma; kept consistent
     ("wma1dec", "beepdec", "ffdec_wmav1"),
@@ -390,7 +390,7 @@ LAUNCH_SH_ANCHOR = "export GST_REGISTRY=/tmp/.gstreamer-0.10/registry.arm.bin\n"
 # USB only (block device /dev/sd*), never the SD slot (/dev/mmcblk*): on
 # 2026-12-08 the owner's SD card stopped being readable in the car ("Error:
 # Device") after debug builds had filled its gst_logs folder, and worked again
-# once that folder was deleted. See docs/media-decode-debugging.md.
+# once that folder was deleted. See re-notes/media-decode-debugging.md.
 USB_LOG_COPY_LOOP = """
 (
   while true; do
@@ -792,7 +792,7 @@ def build_full(in_tar, do_tuner, do_media, out_path, ap_ver_override, force,
             # the marker holds this build's AP_VER; the shim ignores a marker that does not
             # match the installed firmware (a stale one from an older build stays on the unit)
             new_file_targets[DEBUG_MARKER_MEMBER] = ((ap_ver + "\n").encode(), 0o644)
-        # Notices + licence texts for the binaries added above (docs/licenses-screen.md).
+        # Notices + licence texts for the binaries added above (re-notes/licenses-screen.md).
         for lic in sorted(LICENSES_DIR.glob("*.txt")):
             new_file_targets["opt/licenses/" + lic.name] = (lic.read_bytes(), 0o644)
     if do_homebrew:
@@ -890,15 +890,15 @@ def main():
     ap.add_argument("--no-pause-mute", action="store_true",
                     help="with --full: pause no longer mutes (on-screen pause, and a Bluetooth phone "
                          "reporting 'paused', which otherwise silences the phone's other apps), and "
-                         "volume 0 no longer pauses playback (docs/mute-and-pause.md)")
+                         "volume 0 no longer pauses playback (re-notes/mute-and-pause.md)")
     ap.add_argument("--rds-below", action="store_true",
                     help="with --full: on the radio page keep the frequency in the large "
                          "field and show the RDS station name on the line below it, instead "
                          "of the North America layout where the name replaces the frequency "
-                         "(opt/hmi byte patch; docs/rds-pipeline.md)")
+                         "(opt/hmi byte patch; re-notes/rds-pipeline.md)")
     ap.add_argument("--album-art", action="store_true",
                     help="with --full: show album art on the media page for SD / USB tracks "
-                         "(docs/album-art.md): the picture embedded in the file, else "
+                         "(re-notes/album-art.md): the picture embedded in the file, else "
                          "folder.jpg / cover.jpg / album.jpg / front.jpg (.jpeg, .png) next to "
                          "it. Adds /opt/lib/libalbumart.so and a DT_NEEDED entry for it on "
                          "usr/bin/media_player and opt/hmi (no code bytes changed). Independent "

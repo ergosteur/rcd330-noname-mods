@@ -16,7 +16,7 @@ The repository contains a patcher script and the source of the components it add
 | `--homebrew` | Launcher opened with a key chord: image viewer, file browser, system information |
 | `--sw-ver` | Software number shown on the unit: a label, or `+` for the input's number plus one with an optional suffix (`+NA`: 5532 becomes 5533NA, 5624 becomes 5625NA) |
 | `--sw-build` | Appends the last number of `AP_VER` to the software number shown on the unit (`5533NA.46`). At most 10 characters in all. Emulator only so far. |
-| `--no-pause-mute` | Pause no longer mutes and volume 0 no longer pauses (on-screen pause, Bluetooth phone reporting "paused"). Emulator only so far, for the on-screen pause; see `docs/mute-and-pause.md`. |
+| `--no-pause-mute` | Pause no longer mutes and volume 0 no longer pauses (on-screen pause, Bluetooth phone reporting "paused"). Emulator only so far, for the on-screen pause; see `re-notes/mute-and-pause.md`. |
 
 ![album art](docs/img/album-art.jpg)
 
@@ -35,7 +35,7 @@ The band plan is a table inside the radio controller image (`vipImage.bin`), sel
 | AM step | 9 kHz | 10 kHz |
 | AM channels | 120 | 119 |
 
-The values were measured in the emulator, which runs the real controller image, by turning the tuning knob one full lap round each band and logging every frequency reported. Both builds of release v0.1.0 were measured this way: 5.9.9.41 (with `--tuner`) and 5.9.9.42 (without). The North American plan was also confirmed on the unit with earlier builds. Details are in [docs/vip-tuner-bandplan.md](docs/vip-tuner-bandplan.md).
+The values were measured in the emulator, which runs the real controller image, by turning the tuning knob one full lap round each band and logging every frequency reported. Both builds of release v0.1.0 were measured this way: 5.9.9.41 (with `--tuner`) and 5.9.9.42 (without). The North American plan was also confirmed on the unit with earlier builds. Details are in [re-notes/vip-tuner-bandplan.md](re-notes/vip-tuner-bandplan.md).
 
 The patch is intended for a vehicle used in North America. In other regions the stock plan is the correct one and `--tuner` is to be omitted.
 
@@ -43,7 +43,7 @@ The patch is intended for a vehicle used in North America. In other regions the 
 
 Developed against stock 5532 (VW PQ ROW) and tested on one unit. The patcher verifies the exact bytes it is about to change and stops if the firmware is a different build.
 
-Confirmed on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher with its menu, image viewer, file browser (SD and USB) and reports. The launcher is drawn on the display's overlay plane, which removed the flicker seen in earlier builds when the stock UI redrew beneath it. WMA plays on the unit. A WMA file whose cover art is stored as a video stream (as ffmpeg writes it) is skipped; details are in `docs/wma-opensource-fix.md`.
+Confirmed on the unit: the media formats, the band plan, the font, the RDS line, album art, and the launcher with its menu, image viewer, file browser (SD and USB) and reports. The launcher is drawn on the display's overlay plane, which removed the flicker seen in earlier builds when the stock UI redrew beneath it. WMA plays on the unit. A WMA file whose cover art is stored as a video stream (as ffmpeg writes it) is skipped; details are in `re-notes/wma-opensource-fix.md`.
 
 The two libraries that are stripped of debug data since release v0.1.0 are confirmed on the unit as well (build 5.9.9.43).
 

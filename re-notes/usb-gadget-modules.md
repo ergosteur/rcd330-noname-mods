@@ -3,11 +3,11 @@
 Static analysis of the kernel modules that define what the head unit presents on its USB
 port when it acts as a USB device towards an iPhone (wired CarPlay, CarLife for iOS).
 Checked on 2026-12-17 from the update packages described in
-[firmware-reports/README.md](firmware-reports/README.md). Nothing here was tested on a unit
+[firmware-reports/README.md](../docs/firmware-reports/README.md). Nothing here was tested on a unit
 or with a phone or adapter.
 
 Background: [android-auto-carplay.md](android-auto-carplay.md) (CarPlay process map),
-[firmware-reports/5614.md](firmware-reports/5614.md) (where the difference was first noted).
+[firmware-reports/5614.md](../docs/firmware-reports/5614.md) (where the difference was first noted).
 
 ## Summary
 

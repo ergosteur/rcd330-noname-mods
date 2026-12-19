@@ -17,7 +17,7 @@ files"** in the UI. Adding a single MP3 (or, per one real-hardware test, a WMA)
 alongside the same M4A files makes *everything* show up correctly, M4A included.
 
 This is **not** the same thing as the already-solved, already-shipped
-`0x7ff` audio-format capability mask documented in `docs/rds-and-media.md`
+`0x7ff` audio-format capability mask documented in `re-notes/rds-and-media.md`
 ("The exact enablement patch (PINNED & verified)") — that patch is global/static
 and already confirmed live in every build this project ships. This bug is
 **per-drive, content-dependent**, and it took three RE passes through three
@@ -167,7 +167,7 @@ parser anywhere in this path.
 The `0x7ff` mask pattern reappears here too: `dbm_compare_and_copy_metadata`
 (fully decompiled, ~9.4KB) reads a stored `Object_Format` value back from the
 `AUDIO` table and masks it — `FUN_0004dd70(path, 1, uVar24 & 0x7ff, result)` —
-same bit-numbering space as `race_bfw_init`'s mask from `docs/rds-and-media.md`.
+same bit-numbering space as `race_bfw_init`'s mask from `re-notes/rds-and-media.md`.
 
 **Where the trail went cold:** traced the `INSERT INTO AUDIO(...Content_Type,
 Object_Format...)` statement to `batch_insert_record` (fully decompiled) — but
@@ -247,7 +247,7 @@ Two ways forward, not yet decided:
 1. **Ship this patch as a validated stopgap** if playback/enumeration working
    matters more than correct M4A tag display right now. Playback itself is
    unaffected (that is `media_player`'s own fix, documented in
-   `docs/m4a-aac-ogg-decode-fix.md`, and is independent of this table).
+   `re-notes/m4a-aac-ogg-decode-fix.md`, and is independent of this table).
 2. **Do one more RE pass**: keep `m4a` at its correct format bit `0x10`, and
    instead find (and widen/fix) whatever specifically excludes bit `0x10` in
    `opt/media`'s aggregate check — the cleaner fix, but the exact mechanism

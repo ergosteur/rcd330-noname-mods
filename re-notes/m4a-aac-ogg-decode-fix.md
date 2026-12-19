@@ -2,14 +2,14 @@
 
 **Status: CONFIRMED WORKING on real hardware (2026-12-02).** This doc
 consolidates the RE chain behind the actual decode-path fix — previously
-scattered across `docs/findings.md` (narrative), `docs/media-decode-debugging.md`
+scattered across `re-notes/findings.md` (narrative), `re-notes/media-decode-debugging.md`
 (changelog that stops before the final root cause was found), and the
 `tools/media_fixes_shim.c` source comments (the deepest technical detail).
 Written so there is one place with the full mechanism, not three partial ones.
 
-**Not the same bug as:** `docs/enumeration-gate.md` (a separate, later-found,
+**Not the same bug as:** `re-notes/enumeration-gate.md` (a separate, later-found,
 per-drive "no playable files" bug that surfaced only *after* this fix made
-M4A decode work) or `docs/rds-and-media.md`'s `0x7ff` audio-format capability
+M4A decode work) or `re-notes/rds-and-media.md`'s `0x7ff` audio-format capability
 mask (a separate, already-solved, static config gate). This doc is
 specifically about why M4A/AAC and OGG files failed to **decode** at all
 before this fix, independent of either of those.
@@ -179,7 +179,7 @@ build + the enumeration fix:
 | AAC `.m4a` | `qtdemux` / `ffdec_aac` | decodes |
 | **OGG Vorbis** | `oggdemux` / `mfw_vorbisdecoder` | **decodes**: ~1700 frames, every `OggVorbisDecode` return `0`, 44.1 kHz PCM pushed, demuxer position past 0:27 when the capture ended |
 | FLAC | `flacparse` / `allgoflacdec` | decodes |
-| WMA | `aiurdemux` / `beepdec` | pipeline built but never prerolls — see `docs/wma-opensource-fix.md` |
+| WMA | `aiurdemux` / `beepdec` | pipeline built but never prerolls — see `re-notes/wma-opensource-fix.md` |
 | WAV | none built | **typefind fails**: "Could not determine type of stream" — fixed the same day, see next section |
 
 So the shipped OGG chain is functional for a standard Ogg Vorbis file. OGG
@@ -221,7 +221,7 @@ AAC-in-M4A; OGG is untested on this build, WMA is still broken, ALAC is not rout
 
 ## Known remaining gaps
 
-- **ALAC-in-M4A — fixed in the emulator 2026-12-08, see `docs/alac-m4a-fix.md`**
+- **ALAC-in-M4A — fixed in the emulator 2026-12-08, see `re-notes/alac-m4a-fix.md`**
   (awaiting car test, AP_VER 5.9.9.16). The description that follows is the
   earlier, incomplete understanding (it misses the discoverer blocker):
   *Superseded:* **ALAC-in-M4A still does not decode correctly.** `qtdemux` demuxes it fine
@@ -234,15 +234,15 @@ AAC-in-M4A; OGG is untested on this build, WMA is still broken, ALAC is not rout
   actual codec inside an M4A container (from `aiurdemux`'s — or now
   `qtdemux`'s — reported codec) and pick the decoder by codec instead of by
   container extension. Not yet pinned at the instruction level. See
-  `docs/rds-and-media.md`'s ALAC section for the same gap from the
+  `re-notes/rds-and-media.md`'s ALAC section for the same gap from the
   capability-mask side.
 - **WMA regressed as a side effect of `platform=opensource`** — *root-caused and
-  fixed in the emulator 2026-12-08, see `docs/wma-opensource-fix.md`.* The
+  fixed in the emulator 2026-12-08, see `re-notes/wma-opensource-fix.md`.* The
   `GST_FLOW_WRONG_STATE` symptom noted here earlier was a red herring (discovery
   pipeline teardown); the real cause is that the `video/x-ms-asf` capsfilter in
   front of `aiurdemux` is only created on `platform=freescale`. Fixed by routing
   WMA through `asfdemux` + `ffdec_wma*` (AP_VER 5.9.9.15, awaiting car test).
-- **The per-drive "no playable files" enumeration bug** (`docs/enumeration-gate.md`)
+- **The per-drive "no playable files" enumeration bug** (`re-notes/enumeration-gate.md`)
   is downstream of this fix entirely — it was only discoverable once M4A
   decode started working, since before that there was no way to tell "decode
   fails" apart from "never gets scanned at all."
@@ -257,6 +257,6 @@ AAC-in-M4A; OGG is untested on this build, WMA is still broken, ALAC is not rout
   `GST_REGISTRY_FORK` launch.sh edit, and the `/opt/gstplugins` file staging.
 - `extracted/debian-gst-plugins/SOURCE.txt` — exact Debian package URLs for
   `libgstisomp4.so`/`libgstogg.so`/`libogg.so.0`.
-- `docs/media-decode-debugging.md` — the chronological build-by-build log that
+- `re-notes/media-decode-debugging.md` — the chronological build-by-build log that
   led up to this fix (useful for the "what did not work and why" history; this
   doc is the settled answer).

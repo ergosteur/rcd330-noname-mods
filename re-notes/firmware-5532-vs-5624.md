@@ -4,10 +4,10 @@ Static comparison of the two stock update packages, made on 2026-12-17. No emula
 run, no flashing. Related documents: [firmware-packages.md](firmware-packages.md)
 (package inventory, which already recorded that the VIP and `opt/hmi` are shared),
 [vip-tuner-bandplan.md](vip-tuner-bandplan.md), [enumeration-gate.md](enumeration-gate.md),
-[rds-pipeline.md](rds-pipeline.md), [reproducing.md](reproducing.md).
+[rds-pipeline.md](rds-pipeline.md), [reproducing.md](../docs/reproducing.md).
 
 Short report for readers who only need the outcome:
-[firmware-reports/5624.md](firmware-reports/5624.md).
+[firmware-reports/5624.md](../docs/firmware-reports/5624.md).
 
 ## Result
 

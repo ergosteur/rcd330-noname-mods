@@ -249,7 +249,7 @@ index 1 is already a complete North-America plan** (AM 530–1710, FM 87.7–107
 The active region = **byte[1] of VIP DataFlash param block `0x71`** (loader
 `0x326ce`, writer `0x33932`, band handler `0x335c0`, tables `0x577a0`/`0x57818`).
 **The NA fix reduces to setting that one stored byte to `1`.** Full writeup,
-decoded table, and mechanism in **`docs/vip-tuner-bandplan.md`**.
+decoded table, and mechanism in **`re-notes/vip-tuner-bandplan.md`**.
 
 ## Emulator validation of patched packages (2026-11-28)
 

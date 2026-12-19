@@ -125,7 +125,7 @@ plugins. Key components: `usr/bin/media_player`, `usr/lib/librace_iface.so`
 > already patched and shipped (see below). There is a separate, *per-drive,
 > content-dependent* "no playable files" bug — a drive with only M4A files
 > shows no playable media until another format like MP3 is added alongside it
-> — fully documented in `docs/enumeration-gate.md`. That one is NOT fixed by
+> — fully documented in `re-notes/enumeration-gate.md`. That one is NOT fixed by
 > this mask patch (confirmed: the mask is already `0x7ff` in every build that
 > exhibits the bug). Its root cause is a second, separate format-bit
 > translator in `opt/media` (`0x24b14`) with no case for M4A; fixed by a
@@ -180,7 +180,7 @@ recoverable by reflashing a stock package. Stock `opt/media` kept alongside as
 > **Superseded 2026-12-08:** ALAC-in-M4A and WMA (under `platform=opensource`) are both
 > fixed in the emulator and shipped in the AP_VER 5.9.9.16 build, awaiting a car test.
 > ALAC needed no `alacdec` role or `media_player` patch — it is handled in the preload
-> shim (`docs/alac-m4a-fix.md`). WMA is a config reroute (`docs/wma-opensource-fix.md`).
+> shim (`re-notes/alac-m4a-fix.md`). WMA is a config reroute (`re-notes/wma-opensource-fix.md`).
 > The text below is kept as history.
 
 ### ALAC — still a follow-up (not in the package above)

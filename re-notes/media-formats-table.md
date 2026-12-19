@@ -51,8 +51,8 @@ ALAC do not; see notes), and the mask controls *enumeration*, not decode.
 - **APE is configured** (`apedec=allgoapedec` + `ape_demuxer=apedemux` in
   `race_mp_config.xml`), so the mask should expose it — but it was **not tested** (no
   sample file available), so treat as unverified rather than confirmed.
-- **Car result 2026-12-08 (5.9.9.20/21):** ALAC, MP3, FLAC, M4A (with Korean tags) play; **WMA does not** (corrected 2026-12-16: it plays when the file has no embedded picture, see `docs/wma-opensource-fix.md`; originally parked by the owner's choice, see `docs/wma-opensource-fix.md`). The WMA ✅ in the table is emulator-only.
-- **Superseded 2026-12-08 for ALAC and WMA:** both fixed in the emulator, in the AP_VER 5.9.9.16 build, awaiting a car test — see `docs/alac-m4a-fix.md` and `docs/wma-opensource-fix.md`. The ALAC row and note here predate that; `ffdec_alac` does ship and is now used via the shim. Car-confirmed on 5.9.9.14: MP3, FLAC, WAV, AAC-in-M4A.
+- **Car result 2026-12-08 (5.9.9.20/21):** ALAC, MP3, FLAC, M4A (with Korean tags) play; **WMA does not** (corrected 2026-12-16: it plays when the file has no embedded picture, see `re-notes/wma-opensource-fix.md`; originally parked by the owner's choice, see `re-notes/wma-opensource-fix.md`). The WMA ✅ in the table is emulator-only.
+- **Superseded 2026-12-08 for ALAC and WMA:** both fixed in the emulator, in the AP_VER 5.9.9.16 build, awaiting a car test — see `re-notes/alac-m4a-fix.md` and `re-notes/wma-opensource-fix.md`. The ALAC row and note here predate that; `ffdec_alac` does ship and is now used via the shim. Car-confirmed on 5.9.9.14: MP3, FLAC, WAV, AAC-in-M4A.
 - **ALAC: no decoder at all.** `race_mp_config.xml` has **no `alacdec` role** (contrary
   to the earlier "`ffdec_alac` ships" note). ALAC-in-M4A *lists* (it is an `.m4a`) and the
   tag scan reads it fine, but there is nothing to decode it, so it will not play. Enabling

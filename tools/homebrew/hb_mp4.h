@@ -5,7 +5,7 @@
  * unit prefixed with its length, parameter sets in the "avcC" box) and the decoder fails
  * with "VPU_DecDecodeBuf failed" (docs/homebrew-launcher.md). No element on the unit
  * converts between the two (no h264parse), and Freescale's own MP4 demuxer does not
- * work in this firmware (docs/m4a-aac-ogg-decode-fix.md). So the launcher converts:
+ * work in this firmware (re-notes/m4a-aac-ogg-decode-fix.md). So the launcher converts:
  *
  *   mp4_probe()  reads the sample tables of the first H.264 video track
  *   mp4_feed()   writes that track to a file descriptor: SPS and PPS first, then every

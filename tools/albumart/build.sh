@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build extracted/albumart/libalbumart.so (album art on the media page, docs/album-art.md).
+# Build extracted/albumart/libalbumart.so (album art on the media page, re-notes/album-art.md).
 #
 #   tools/albumart/build.sh                 # uses $ZIG, or `zig` on PATH
 #   tools/albumart/build.sh --ssh HOST      # build on HOST ($REMOTE_ZIG, default ~/.local/bin/zig)

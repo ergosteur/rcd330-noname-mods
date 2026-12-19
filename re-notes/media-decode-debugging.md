@@ -3,9 +3,9 @@
 > **Superseded status note (2026-12-08):** M4A/AAC playback is now **confirmed
 > working on real hardware** (this doc's "PENDING"/"under test" entries below
 > predate that confirmation — see `project_media_decode_rootcause.md` memory
-> and `docs/enumeration-gate.md` for current state). A separate, later-discovered
+> and `re-notes/enumeration-gate.md` for current state). A separate, later-discovered
 > bug — a drive with only M4A files shows "no playable files" until another
-> format is added alongside it — is tracked in `docs/enumeration-gate.md`, not
+> format is added alongside it — is tracked in `re-notes/enumeration-gate.md`, not
 > here. This file is kept as-is below for its historical build-by-build
 > changelog value.
 
@@ -29,7 +29,7 @@ HMI (`opt/hmi`) → VMF/IPCL → `media_player` (`usr/bin/media_player`) builds 
 (`id3demux`, `mpegaudioparse`, `flacparse`, `wavparse`, and — crucially missing — `qtdemux`
 /`oggdemux`). `media_player` picks each role via `/etc/race_mp_config.xml`. The tag scanner
 (`librace_iface.so`/`devicemanager`) is a *separate* hand-rolled parser, not in the
-playback path. Full stack notes: `docs/findings.md`, `docs/media-formats-table.md`.
+playback path. Full stack notes: `re-notes/findings.md`, `re-notes/media-formats-table.md`.
 
 ## Confirmed root cause
 
@@ -104,7 +104,7 @@ can be flashed in sequence). Base = stock 5532.
 | **OGG** | ❓ under test | `oggdemux ! ffdec_vorbis` |
 | ALAC | ⏳ follow-up | qtdemux demuxes it (recognizes `x-alac`), but m4a's single decoder slot = `ffdec_aac`; needs decode-by-codec (e.g. a `decodebin` in the decoder slot) |
 
-> **Superseded 2026-12-08:** the WMA and ALAC rows above are history. WMA: `docs/wma-opensource-fix.md`. ALAC: `docs/alac-m4a-fix.md`. Both fixed in the emulator (AP_VER 5.9.9.16), awaiting a car test.
+> **Superseded 2026-12-08:** the WMA and ALAC rows above are history. WMA: `re-notes/wma-opensource-fix.md`. ALAC: `re-notes/alac-m4a-fix.md`. Both fixed in the emulator (AP_VER 5.9.9.16), awaiting a car test.
 | WavPack / APE | n/a | WavPack has no decoder; APE configured but untested |
 
 ## Current state (2026-11-28)
