@@ -12,9 +12,9 @@ different board revision may differ. All facts below are confirmed from that dum
 unless marked as a hypothesis. No unit identifiers (serial / VIN / Bluetooth / MAC
 / coding) are recorded here; the board strings below are model-level.
 
-Related: `docs/homebrew-launcher.md` (the framebuffer / input use and the audio
-notes), `docs/reproducing.md` (build and emulator harness), and the input-code map
-in `reference_rcd330_input_map` / `docs/homebrew-launcher.md`.
+Related: `homebrew-launcher.md` (the framebuffer / input use and the audio
+notes), `reproducing.md` (build and emulator harness), and the input-code map
+in `reference_rcd330_input_map` / `homebrew-launcher.md`.
 
 ## Kernel / CPU / board
 
@@ -61,7 +61,7 @@ Block devices: `mtdblock0`–`mtdblock5`; `sda`/`sda1` = the USB mass-storage st
 | /dev/tuner_knob | GPIO | char device, GPIO irq "tuner_knob" |
 
 The input-code map (which code is which faceplate key) is in
-`reference_rcd330_input_map` / `docs/homebrew-launcher.md`.
+`reference_rcd330_input_map` / `homebrew-launcher.md`.
 
 ## Loaded kernel modules
 

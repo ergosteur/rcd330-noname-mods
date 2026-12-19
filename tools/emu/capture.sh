@@ -177,7 +177,7 @@ boot_unit() {
   tap 745 40; sleep 3; shot s1_dismiss
 }
 # The HMI's language is decided by a boot-time race and often ends in zh_CN, whatever is
-# seeded (docs/reproducing.md, "Language race"). The scenarios tap fixed coordinates and
+# seeded (re-notes/emulator-harness.md, "Language race"). The scenarios tap fixed coordinates and
 # read English labels, so reboot until the radio page shows the English "Empty" preset
 # label (ink width 62 px; the zh_CN label is ~18 px). EMU_LANG_TRIES=1 disables the retry.
 TRIES=${EMU_LANG_TRIES:-5}; n=1

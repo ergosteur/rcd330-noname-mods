@@ -449,7 +449,7 @@ def patch_launch_sh(text, force, debug_logs=True):
 # patchelf lays the rewritten file out differently from version to version, so the
 # patched opt/hmi and usr/bin/media_player are only byte-identical to the builds tested
 # on the unit when this version is used. Code and data sections are the same either
-# way (docs/reproducing.md, "patchelf version").
+# way (re-notes/reproducing.md, "patchelf version").
 PATCHELF_TESTED = "0.18.0"
 _patchelf_noted = False
 

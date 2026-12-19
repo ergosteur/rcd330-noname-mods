@@ -11,7 +11,7 @@
  * creates inside the hmi process, so no second process can read the keys there. A tap
  * on hmi's own read() works the same in the emulator and on the unit.
  *
- * Rules learned from the HAL shim crash (docs/reproducing.md): tiny stack frames (hmi
+ * Rules learned from the HAL shim crash (re-notes/emulator-harness.md): tiny stack frames (hmi
  * threads may have small stacks), no constructor, lazy dlsym on first use.
  */
 #define _GNU_SOURCE

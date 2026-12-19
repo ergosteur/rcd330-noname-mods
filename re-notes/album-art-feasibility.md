@@ -422,6 +422,6 @@ mistake breaks every screen.
   `0x1dc000`, later addresses were only looked at with `rizin`.
 - Bluetooth audio (AVRCP cover art), CarPlay / Android Auto: out of scope.
 
-Related: `docs/homebrew-launcher.md` (fb overlay, hmi `DT_NEEDED` precedent),
+Related: `homebrew-launcher.md` (fb overlay, hmi `DT_NEEDED` precedent),
 `re-notes/alac-m4a-fix.md` (discoverer interposer), `re-notes/m4a-aac-ogg-decode-fix.md`
 (drop-in demuxers), `re-notes/rds-and-media.md`.

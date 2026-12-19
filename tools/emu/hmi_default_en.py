@@ -5,7 +5,7 @@
 
 Never applied to firmware builds. Under the emulator the HMI's one read of the saved
 language (PSS block 0x4b) often gets no reply, and the UI then stays on the built-in
-default, index 1 = zh_CN (docs/reproducing.md, "Language race"). Three instructions set
+default, index 1 = zh_CN (re-notes/emulator-harness.md, "Language race"). Three instructions set
 that default (addresses for the unshifted hmi, vaddr = file offset + 0x8000):
 
   0x53208  VDisplayProxy::Init   str r4,[sl,#0x48] -> str r5,[sl,#0x48]   language = 0

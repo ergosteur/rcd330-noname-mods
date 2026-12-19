@@ -43,7 +43,7 @@ the Vivante driver takes `glTexSubImage2D` on that texture, and the repaint nudg
 natural repaint) shows it.
 
 Cause of the failure after the first track (from the system info reports of the same
-drive, `docs/homebrew-launcher.md`, "First run on the unit"): **`/tmp` on the unit is a
+drive, `homebrew-launcher.md`, "First run on the unit"): **`/tmp` on the unit is a
 5 MB tmpfs and was 100 % full.** The tile is 273 KB and is replaced through a temporary
 file next to it, so every replacement needs another 273 KB, which was not there. This is
 an inference from `df`; the library's own log was in `/tmp` too and was not retrieved.
@@ -215,5 +215,5 @@ Corrections to the feasibility study:
 - Tracks that share a cover re-decode it each time.
 - Ogg and WMA embedded pictures; Exif orientation of cover pictures (ignored).
 
-Related: `re-notes/album-art-feasibility.md`, `docs/homebrew-launcher.md` (the other
+Related: `re-notes/album-art-feasibility.md`, `homebrew-launcher.md` (the other
 `DT_NEEDED` on hmi), `re-notes/alac-m4a-fix.md` (discoverer wrapper in `libmedia_fixes.so`).

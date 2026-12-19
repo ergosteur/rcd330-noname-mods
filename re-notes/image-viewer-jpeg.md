@@ -6,7 +6,7 @@ resolution. BMP is decoded by a built-in reader; PNG, and JPEG as a fallback, go
 `stb_image`. The i.MX6 hardware JPEG decoder (the VPU) was evaluated for still images and
 rejected (see "Why not the hardware VPU"). The viewer, its controls, rotation, zoom/pan,
 the kept-copy cache and the forked decoder child are described in
-`docs/homebrew-launcher.md` ("Menu" -> "Image viewer"); this doc covers only the JPEG
+`../docs/homebrew-launcher.md` ("Menu" -> "Files and the image viewer"); this doc covers only the JPEG
 decode path and the reverse-engineering behind it.
 
 Status: findings are from the committed source (`tools/homebrew/hb_launcher.c`, the two
@@ -85,7 +85,7 @@ softfp/NEON ABI (it is currently `-mfloat-abi=soft`), so it was not pursued.
 
 The i.MX6 has a hardware JPEG decoder (the `vpudec` GStreamer element; `VPU_JPG_IRQ` in
 `/proc/interrupts`), already proven for MJPEG video in the launcher's media test
-(`docs/homebrew-launcher.md`, "Media test"). It was tested for a still JPEG by wrapping a
+(`../docs/homebrew-launcher.md`, "Media test"). It was tested for a still JPEG by wrapping a
 single JPEG as a one-frame MJPEG AVI and feeding
 `filesrc ! avidemux ! vpudec ! mfw_v4lsink device=/dev/video17`:
 
@@ -104,7 +104,7 @@ the cases that were already fast, and it cannot handle the large, progressive or
 photos that are the slow case. It also decodes to the video overlay plane, not an RGB
 buffer the framebuffer viewer can use. Software libjpeg-turbo with scale-on-decode is
 therefore the right path. The overlay plane and the `vpudec` / MJPEG path are covered in
-`docs/homebrew-launcher.md` ("Overlay plane", "Media test").
+`homebrew-launcher.md` ("Overlay plane") and `../docs/homebrew-launcher.md` ("Media test").
 
 ## Building the library
 
