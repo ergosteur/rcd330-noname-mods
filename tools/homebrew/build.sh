@@ -2,6 +2,8 @@
 # Build the homebrew launcher prototype into extracted/homebrew/:
 #   libhb_tap.so   key tap for opt/hmi (glibc 2.13 target, like libmedia_fixes.so)
 #   hb_launcher    static launcher (musl, no dependency on the unit's libraries)
+# Also stages hb_inputtest as a ready-to-copy app directory at
+# extracted/homebrew-apps/inputtest/; see tools/homebrew/apps/inputtest/README.md.
 #
 #   tools/homebrew/build.sh                 # uses $ZIG, or `zig` on PATH
 #   tools/homebrew/build.sh --ssh HOST      # build on HOST ($REMOTE_ZIG, default ~/.local/bin/zig)
@@ -67,3 +69,12 @@ else
 fi
 file "$OUTDIR/libhb_tap.so" "$OUTDIR/hb_launcher" "$OUTDIR/hb_inputtest" "$OUTDIR/hb_runsh" 2>/dev/null || true
 echo "built: $OUTDIR/libhb_tap.so $OUTDIR/hb_launcher $OUTDIR/hb_inputtest $OUTDIR/hb_runsh"
+
+# Stage hb_inputtest as a ready-to-copy app directory (it is a homebrew app, run from a
+# drive; the others above are firmware-baked or build infrastructure, not drive apps).
+# See tools/homebrew/apps/inputtest/README.md.
+STAGE="$ROOT/extracted/homebrew-apps/inputtest"
+mkdir -p "$STAGE"
+cp -f "$OUTDIR/hb_inputtest" "$STAGE/app"
+printf 'name=Input test\n' > "$STAGE/app.ini"
+echo "staged: $STAGE/"

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build DOOM (ozkl/doomgeneric + tools/homebrew/apps/doom/doomgeneric_rcd330.c) into
-# extracted/doom/doom, a static ARMv7 soft-float musl binary for the unit, run as a homebrew app.
+# extracted/doom/doom, a static ARMv7 soft-float musl binary for the unit, run as a homebrew
+# app, and stage a complete, drive-ready app directory at extracted/homebrew-apps/doom/
+# (app, app.ini, and the freely-distributable shareware IWAD, auto-fetched). See README.md.
 #
 #   tools/homebrew/apps/doom/fetch_doomgeneric.sh   # once, pins the engine
 #   tools/homebrew/apps/doom/build.sh               # uses $ZIG, extracted/zig/zig, or `zig` on PATH
+#   tools/homebrew/apps/doom/build.sh --no-wad      # stage without fetching the shareware IWAD
 #
 # The engine's exact source list is taken from doomgeneric's own Makefile (SRC_DOOM), with
 # its one platform file (doomgeneric_xlib.c) replaced by ours. Sound is ON via -DFEATURE_SOUND
@@ -42,3 +45,19 @@ echo "compiling ${#srcs[@]} sources with $("$ZIG" version) -> $OUT"
 "$ZIG" cc $FLAGS -I"$ROOT/tools/homebrew/apps/doom/compat" -I"$SRCDIR" -o "$OUT" "${srcs[@]}" -lm -lpthread
 file "$OUT"
 echo "built: $OUT"
+
+# Stage a ready-to-copy app directory: extracted/homebrew-apps/doom/{app,app.ini,doom1.wad}.
+# The shareware IWAD is freely distributable (see fetch_doom1wad.sh's header) and fetched
+# automatically unless --no-wad is passed or an IWAD is already staged; a full/owned IWAD
+# (doom.wad, doom2.wad, ...) can replace it in the staged directory before copying to a drive.
+STAGE="$ROOT/extracted/homebrew-apps/doom"
+mkdir -p "$STAGE"
+cp -f "$OUT" "$STAGE/app"
+printf 'name=DOOM\n' > "$STAGE/app.ini"
+if ! ls "$STAGE"/*.[Ww][Aa][Dd] >/dev/null 2>&1; then
+    if [[ "${1:-}" != "--no-wad" ]]; then
+        "$ROOT/tools/homebrew/apps/doom/fetch_doom1wad.sh"
+        cp -f "$ROOT/extracted/doom/doom1.wad" "$STAGE/doom1.wad"
+    fi
+fi
+echo "staged: $STAGE/"
