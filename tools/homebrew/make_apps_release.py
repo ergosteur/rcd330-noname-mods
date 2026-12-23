@@ -3,11 +3,11 @@
 release, parallel to tools/make_release_zip.py but for drive apps instead of the
 firmware patcher. One zip per app, deterministic (sorted entries, one fixed date):
 
-    python3 tools/homebrew/make_apps_release.py [out_dir]
+    python3 tools/homebrew/make_apps_release.py [out_dir [app...]]
 
 Each app must already be built and staged at extracted/homebrew-apps/<name>/ (see
 each app's README under tools/homebrew/apps/ for its own build command). Only apps
-with no licensing question are included: the project's own code (hb_inputtest, the
+with no licensing question are included: the project's own code (hb_inputtest, vmfspy, the
 libretro host, doomgeneric's RCD330 port) plus bundled content whose own license
 explicitly permits redistribution (the Doom shareware IWAD, and the four starter
 ROMs with a stated open-source license). Drive apps with no stated license on their
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 STAGE = ROOT / "extracted/homebrew-apps"
 DATE = (2026, 1, 1, 0, 0, 0)
 
-APPS = ["inputtest", "doom", "thwaite", "nova", "gbatris", "noonlight_paradox"]
+APPS = ["inputtest", "vmfspy", "doom", "thwaite", "nova", "gbatris", "noonlight_paradox"]
 
 
 def zip_app(name: str, out_dir: Path) -> None:
@@ -46,7 +46,7 @@ def zip_app(name: str, out_dir: Path) -> None:
 def main():
     out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    for name in APPS:
+    for name in sys.argv[2:] or APPS:
         zip_app(name, out_dir)
 
 

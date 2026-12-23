@@ -135,16 +135,18 @@ static void line(int x0, int y0, int x1, int y1, int t, rgb c) {   /* t px thick
  * the unit's fonts is compiled in. If no font file can be loaded (or the build has no
  * stb_truetype.h), a small built-in free font is scaled instead (hb_fallback_font.h).
  * Sizes are em sizes in pixels; measured on stock screenshots, page titles are 36 and
- * list rows 31. Strings are UTF-8. */
+ * list rows 31. A size of F_LIGHT + n is n in the light cut of the font, which the stock
+ * media page uses for its texts. Strings are UTF-8. */
 #ifdef HB_HAVE_STBTT
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #include "stb_truetype.h"
-static stbtt_fontinfo g_ttf[2];
+static stbtt_fontinfo g_ttf[2], g_ttf_light;
+static int g_light;                      /* 1 loaded, -1 not there */
 #endif
 #include "hb_fallback_font.h"
 
-enum { F_SMALL = 20, F_LIST = 31, F_TITLE = 36 };
+enum { F_SMALL = 20, F_LIST = 31, F_TITLE = 36, F_LIGHT = 1000 };
 
 struct hb_gl { int cp, size, w, h, xoff, yoff, used; float adv; unsigned char *bm; };
 #define HB_GL_N 1024
@@ -181,6 +183,21 @@ static void font_init(void) {
     if (!g_ttf_n) logf_("no font file loaded: using the built-in fallback font");
 }
 
+#ifdef HB_HAVE_STBTT
+static int light_font(void) {
+    if (!g_light) {
+        const char *p = getenv("HB_FONT_LIGHT") ? getenv("HB_FONT_LIGHT") : "/opt/gresfiles/VWThesis MQB Light.ttf";
+        struct stat st;
+        unsigned char *d = MAP_FAILED;
+        const int fd = open(p, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0 && !fstat(fd, &st) && st.st_size >= 1024) d = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (fd >= 0) close(fd);
+        g_light = d != MAP_FAILED && stbtt_InitFont(&g_ttf_light, d, stbtt_GetFontOffsetForIndex(d, 0)) ? 1 : -1;
+    }
+    return g_light > 0;
+}
+#endif
+
 static const struct hb_gl *glyph(int cp, int size) {
     unsigned h = ((unsigned)cp * 31u + (unsigned)size * 1009u) % HB_GL_N;
     struct hb_gl *g;
@@ -209,6 +226,10 @@ static const struct hb_gl *glyph(int cp, int size) {
             if (gi) f = &g_ttf[i];
         }
         if (!gi) gi = stbtt_FindGlyphIndex(f, '?');
+        if (size >= F_LIGHT) {
+            size -= F_LIGHT;
+            if (f == &g_ttf[0] && light_font() && stbtt_FindGlyphIndex(&g_ttf_light, cp)) { f = &g_ttf_light; gi = stbtt_FindGlyphIndex(f, cp); }
+        }
         sc = stbtt_ScaleForMappingEmToPixels(f, (float)size);
         stbtt_GetGlyphHMetrics(f, gi, &aw, &lsb);
         g->adv = aw * sc;
@@ -221,6 +242,7 @@ static const struct hb_gl *glyph(int cp, int size) {
         return g;
     }
 #endif
+    if (size >= F_LIGHT) size -= F_LIGHT;
     {   /* built-in fallback: nearest-neighbour scale of the one baked size */
         const struct hb_fb_glyph *s = &hb_fb_g[(cp < 32 || cp > 126 ? '?' : cp) - 32];
         int x, y;
@@ -368,7 +390,7 @@ struct hb_fb_pos { uint16_t x, y; };
 #define HB_MXCFB_SET_GBL_ALPHA  _IOW('F', 0x21, struct hb_gbl_alpha)     /* 0x40084621, as in hmi */
 #define HB_MXCFB_SET_OVERLAY_POS _IOWR('F', 0x24, struct hb_fb_pos)
 #define HB_MXCFB_SET_LOC_ALPHA  _IOWR('F', 0x26, struct hb_loc_alpha)    /* 0xc0104626, as in hmi */
-#define HB_MXCFB_GET_FB_BLANK   _IOR('F', 0x2A, uint32_t)
+#define HB_MXCFB_GET_FB_BLANK   _IOR('F', 0x2B, uint32_t)     /* 0x2A is GET_DIFMT, the pixel format */
 
 static int g_ofd = -1, g_o_on, g_o_bpp, g_o_disabled;
 static uint8_t *g_omap, *g_orow;
@@ -416,7 +438,8 @@ static void overlay_open(void) {
     if (g_ofd < 0) { logf_("overlay: open /dev/fb1: %s", strerror(errno)); return; }
     if (ioctl(g_ofd, FBIOGET_VSCREENINFO, &OV_saved)) { logf_("overlay: get var: %s", strerror(errno)); goto fail; }
     if (ioctl(g_ofd, HB_MXCFB_GET_FB_BLANK, &blank) == 0) {
-        if (blank == FB_BLANK_UNBLANK) { logf_("overlay: fb1 is in use (not blanked), left alone"); goto fail; }
+        /* only noted: whether the stock software ever leaves it on when idle is not known */
+        if (blank == FB_BLANK_UNBLANK) logf_("overlay: fb1 was already on, taken over");
     } else logf_("overlay: blank state not readable (%s), assuming unused", strerror(errno));
     OV = OV_saved;
     OV.xres = OV.xres_virtual = W; OV.yres = OV.yres_virtual = H;
@@ -767,11 +790,40 @@ static int touch_poll(int *sx, int *sy) {
 #define SCR_UP_Y 72
 #define SCR_DN_Y 420
 #define SCR_H 47
+/* settings button: same row as the back button, well clear of it (a 20px gap past
+ * its own width) and far clear of the title text, which never reaches past ~250px
+ * at F_TITLE size for this launcher's titles. */
+#define SETTINGS_X (BTNC_X - BTNC_W - 20)
+
+/* set by the includer (e.g. hb_launcher.c's --app/dev-launcher mode) to mark every
+ * page title, so a dev build run from the drive is never mistaken for the real one. */
+static int g_ui_dev_tag = 0;
+
+/* set to 1 by a program that has a settings page: only then is the settings button drawn
+ * and reported as HIT_SETTINGS. */
+static int g_ui_settings = 0;
 
 static void draw_title(const char *title) {
+    char tagged[80];
     rect(0, 0, W, H, C_BLACK);
+    if (g_ui_dev_tag) { snprintf(tagged, sizeof(tagged), "%s (dev)", title); title = tagged; }
     text(25, 20, F_TITLE, C_WHITE, title);
     rect(0, 62, W, 1, C_RULE);
+}
+
+/* Settings button: a sliders/equalizer glyph (three tracks, each with a knob at a
+ * different position) rather than a gear, since there is no circle primitive to draw
+ * one cleanly at this size. Drawn by draw_back_button() below when g_ui_settings is set. */
+static void draw_settings_button(void) {
+    static const int knob_x[3] = { 16, 28, 20 };   /* offset within the box, per track */
+    int i;
+    rect(SETTINGS_X, BACK_Y, BTNC_W, BTNC_W, C_BLACK);
+    box(SETTINGS_X, BACK_Y, BTNC_W, BTNC_W, C_BOX);
+    for (i = 0; i < 3; i++) {
+        int ty = BACK_Y + 12 + i * 13;
+        line(SETTINGS_X + 8, ty, SETTINGS_X + 43, ty, 2, C_WHITE);
+        rect(SETTINGS_X + knob_x[i] - 3, ty - 4, 6, 9, C_WHITE);
+    }
 }
 
 static void draw_back_button(void) {
@@ -783,6 +835,7 @@ static void draw_back_button(void) {
     line(BTNC_X + 39, BACK_Y + 22, BTNC_X + 14, BACK_Y + 22, 2, C_WHITE);
     line(BTNC_X + 14, BACK_Y + 22, BTNC_X + 22, BACK_Y + 14, 2, C_WHITE);
     line(BTNC_X + 14, BACK_Y + 22, BTNC_X + 22, BACK_Y + 30, 2, C_WHITE);
+    if (g_ui_settings) draw_settings_button();
 }
 
 /* scroll column; up/down are drawn dim when there is nothing in that direction */
@@ -827,9 +880,10 @@ static void draw_list(const struct list *l) {
                     l->top / ROWS_PER_PAGE, (l->n + ROWS_PER_PAGE - 1) / ROWS_PER_PAGE);
 }
 
-enum { HIT_NONE = -1, HIT_BACK = -2, HIT_UP = -3, HIT_DOWN = -4 };
+enum { HIT_NONE = -1, HIT_BACK = -2, HIT_UP = -3, HIT_DOWN = -4, HIT_SETTINGS = -5 };
 
 static int hit_buttons(int x, int y) {
+    if (g_ui_settings && x >= SETTINGS_X - 12 && x < SETTINGS_X + BTNC_W + 12 && y < BACK_Y + BTNC_W + 6) return HIT_SETTINGS;
     if (x < BTNC_X - 12) return HIT_NONE;
     if (y < BACK_Y + BTNC_W + 6) return HIT_BACK;
     if (y >= SCR_UP_Y && y < SCR_UP_Y + SCR_H + 60) return HIT_UP;
