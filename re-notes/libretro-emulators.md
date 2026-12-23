@@ -86,7 +86,10 @@ auto-detects the build host's architecture and selects the wrong dynarec backend
 
 The host backs core options with env vars: a core option `<key>` is overridden by the env
 var `HB_RV_<key>` (set per game in `app.ini` `env=`). `GET_VARIABLE` returns that value, or
-NULL (the core's default) when unset.
+NULL (the core's default) when unset. **Updated 2026-12-21**: the callback itself now
+returns `false` (not `true`) when the value is NULL — see "NES crash: `GET_VARIABLE`
+returning true with a NULL value" below; the stored/looked-up behavior above is otherwise
+unchanged.
 
 SNES uses snes9x2005's **auto** frameskip, which needs the frontend to report audio-buffer
 occupancy. The host implements `RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK` and,
@@ -104,3 +107,93 @@ gpSP compiles the GBA's ARM7 code to native host-ARM code at runtime (an ARM dyn
 instead of interpreting it, and reaches full speed. Confirmed on the unit running Pokemon
 Emerald. gpSP trades some emulation accuracy for speed, so a few games can glitch; vba-next
 remains a known higher-accuracy (but slower) alternative if a specific game misbehaves.
+
+## USB gamepad input (2026-12-21)
+
+The host auto-detects a connected USB HID gamepad at startup: `detect_gamepad()` scans
+`/dev/event2` through `/dev/event15`, opens each, and checks via `EVIOCGBIT(EV_KEY, ...)`
+whether its button bitmap includes `BTN_SOUTH` — any gamepad, not a specific model (see
+[`usb-gamepad-8bitdo.md`](usb-gamepad-8bitdo.md) for the confirmed event codes this reads,
+captured from an 8BitDo Pro 2 but following the kernel's generic gamepad convention). When
+found, it is `EVIOCGRAB`'d exclusively and drives every joypad input directly — face
+buttons, shoulders, digital triggers, L3/R3, select/start, and the d-pad via the hat axis
+(`ABS_HAT0X`/`ABS_HAT0Y`) — replacing the touch D-pad and the keypad's A/B/Start/Select/Y
+mapping entirely; the on-screen touch controls stop drawing too. With no gamepad detected,
+behavior is unchanged from before (touch D-pad + keypad). The keypad's PHONE+SETUP exit
+chord is read and checked unconditionally either way, since it is independent of which
+device drives the game. Confirmed on real hardware with the GB core (Gambatte): the
+controller drove the game correctly and the on-screen controls disappeared, as designed.
+
+## NES crash: `GET_VARIABLE` returning true with a NULL value
+
+**Confirmed and fixed 2026-12-21.** Every NES ROM crashed immediately (`signal 11`, `ran
+for 0 s`) on real hardware — not just a freshly built binary, but an untouched, months-old
+one already staged on the drive (`nes-kirby`, `nes-thwaite`, `nes-nova`; confirmed by
+`md5sum`, a different file from the one just rebuilt), ruling out anything specific to that
+session's own changes. GB (Gambatte) and SNES (snes9x2005) ran fine on the same build.
+
+Root cause, confirmed via the kernel's own fault dump (`print-fatal-signals`) plus Ghidra
+disassembly of the crashing function: the fault PC (`0x15ad48`) is inside musl's `strcmp()`
+(`ldrb r3, [r12,#0x0]`, reading the first byte of its first argument), called with a NULL
+first argument — `r12` (a copy of the original first argument, per the function's own
+entry sequence) pointed nowhere mapped. The kernel's dump labels the current `lr` register
+value as a return address ("LR is at 0x64"), which is misleading here: this `strcmp()`
+reuses `lr` as a scratch register for its second argument's first byte once the original
+return address is safely on the stack, so `0x64` is actually `'d'`, the first character of
+the string being compared against — not a corrupted return address.
+
+The actual bug: `environ_cb`'s `RETRO_ENVIRONMENT_GET_VARIABLE` case always returned `1`
+(true), even when the looked-up env var was unset and `v->value` was left NULL. Per the
+libretro environ contract, a frontend returning true is supposed to mean a real value is
+present; a well-behaved core can rely on that and `strcmp()` the result without a NULL
+check. FCEUmm (the NES core) does exactly that for some core option read very early during
+`retro_load_game()`/`retro_init()`, and segfaults on the NULL. Gambatte and snes9x2005
+either never make this particular unchecked call this early, or query options this host
+never saw hit the same code path — not confirmed exhaustively, only that they did not
+crash. Fix: return `v->value != NULL` instead of unconditional `1`. Rebuilt and confirmed
+directly on the unit (outside the launcher, backgrounded with a few seconds' `sleep` since
+this busybox build has no `timeout`): the same NES ROM that previously crashed at 0 s now
+stayed running past that point without a fault.
+
+## Genesis/Mega Drive core (2026-12-22)
+
+Added as a fifth core, same build pattern as the others: Genesis Plus GX (accuracy-focused,
+like the SNES choice of snes9x2005 over a lighter/faster alternative - the 68000/Z80 pair is
+nowhere near the GBA's ARM7 dynarec-or-bust case, so an interpreter-class core is fine here
+too). Pinned in `fetch_cores.sh` at commit `51348f6`.
+
+**Build-script bug found and fixed while adding it**: `build_cores.sh`'s `build_core()`
+assumed every core's `STATIC_LINKING=1` Makefile output is named `<name>_libretro.so`
+(true for Gambatte/FCEUmm/snes9x2005/gpSP) and compiles the libretro-common helper objects
+into a *separate* temp directory, then runs a second `ar rcs` pointed at that same `.so`
+path to merge the helpers in. Genesis Plus GX's `Makefile.libretro` has no plain `Makefile`
+at all (only `Makefile.libretro`/`.gc`/`.wii`), needing an explicit `-f Makefile.libretro` -
+and, based on reading its `platform`/`STATIC_LINKING` conditionals, its *static* output
+looked like it should be named `genesis_plus_gx_libretro_unix.a`, not `.so` like the others.
+That assumption was wrong (confirmed from the actual `make` invocation's own echoed command:
+the real target is `genesis_plus_gx_libretro.so`, same convention as every other core,
+regardless of what the conditionals in the Makefile source read like) - built against the
+wrong, never-existing filename, the second `ar rcs` call happily *created a brand-new
+archive from scratch* at that path (nothing to append to, so no merge/overwrite question
+even arose), containing only the 11 compiled helper objects and silently missing the entire
+real core, including `retro_init`/`retro_run`/etc. The host link's `undefined symbol`
+errors for those exact functions were the only visible symptom - the file existed, had a
+plausible non-zero size, and `file`/`ls` gave no hint anything was wrong; only `ar t`
+(member count) revealed it. Fixed by using the correct `.so` filename, matching the other
+four cores; no change needed to the merge-helpers-into-the-same-archive approach itself,
+since it was never actually exercised incorrectly - the bug was purely in which file it
+pointed at.
+
+## Opening ROMs from Files, and a debug switch (2026-12-22)
+
+Each core's directory has an `app.ini` with `opens` and `list=no`, so the launcher starts it
+for a selected ROM ([`homebrew-launcher.md`](homebrew-launcher.md), "Builds 5.9.9.55 to
+5.9.9.57"). Settings a core always needs (`HB_RETRO_AUDIO_DIV=2` for Genesis, automatic frame
+skip for SNES) are in `core_env()` in `build.sh`, shared by these and per-game directories.
+
+`HB_RETRO_DEBUG=1` (through `env=`) prints every keypad event and the exit chord to stderr.
+
+**Lock-on ROMs.** A 3.25 MB Sonic & Knuckles + Sonic 2 image (S&K, Sonic 2 and the 256 KB
+patch in one file) runs in the Genesis Plus GX core as built here, without the separate
+`sk2chip.bin`: it reached gameplay in a small `qemu-arm` test program linked against the
+core. Speed on the unit was not measured.

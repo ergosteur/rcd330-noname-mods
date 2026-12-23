@@ -20,6 +20,8 @@
  *   keypad code 1 RADIO -> Enter (confirm)   4 APP   -> Use / open
  *               2 MEDIA -> Strafe right      5 SETUP -> Escape (menu)
  *               3 PHONE -> Fire              6 TUNE  -> Enter (confirm)
+ *   USB keyboard or controller: usb_input.c; the touch controls are hidden while one is
+ *   connected
  *   exit: hold PHONE+SETUP together (~0.7s) - the universal "home" chord. DOOM grabs the
  *   keypad, so this is handled here; the launcher enforces the same chord for apps that do
  *   not grab input. Exits cleanly back to the launcher (fb1 released, input ungrabbed).
@@ -43,6 +45,8 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "usb_input.h"
 
 /* ----- framebuffer: the fb1 overlay plane (DISP3 FG), opaque top ----- */
 /* i.MX MXCFB overlay ioctls, as used by hmi and the launcher (tools/homebrew/hb_ui.h). */
@@ -150,10 +154,10 @@ static void fb_blit(void)
 }
 
 /* ----- key queue (doomgeneric contract) ----- */
-#define KEYQUEUE_SIZE 32
+#define KEYQUEUE_SIZE 128
 static unsigned short s_q[KEYQUEUE_SIZE];
 static unsigned int s_wr, s_rd;
-static void push_key(int pressed, unsigned char key)
+void push_key(int pressed, unsigned char key)
 {
     if (!key) return;
     s_q[s_wr] = (unsigned short)((pressed << 8) | key);
@@ -168,15 +172,15 @@ static int g_rawx, g_rawy;             /* latest raw touch position (pre-calibra
 static int g_abs_minx, g_abs_maxx, g_abs_miny, g_abs_maxy;   /* raw abs range (fallback) */
 static long g_cal[7]; static int g_have_cal;                 /* /etc/pointercal affine */
 
-/* keypad code (1..6) -> doom key. Index 0 unused. Edit here to re-map the buttons. */
+/* keypad code (1..6) -> action. Index 0 unused. Edit here to re-map the buttons. */
 static const unsigned char g_btn[7] = {
     0,
-    KEY_ENTER,       /* 1 RADIO  -> confirm (2nd Enter; TUNE's press is unreliable) */
-    KEY_STRAFE_R,    /* 2 MEDIA  -> strafe right */
-    KEY_FIRE,        /* 3 PHONE  -> fire   (+SETUP = exit) */
-    KEY_USE,         /* 4 APP    -> use / open */
-    KEY_ESCAPE,      /* 5 SETUP  -> menu   (+PHONE = exit) */
-    KEY_ENTER,       /* 6 TUNE   -> confirm */
+    ACT_ENTER,       /* 1 RADIO  -> confirm (2nd Enter; TUNE's press is unreliable) */
+    ACT_STRAFE_R,    /* 2 MEDIA  -> strafe right */
+    ACT_FIRE,        /* 3 PHONE  -> fire   (+SETUP = exit) */
+    ACT_USE,         /* 4 APP    -> use / open */
+    ACT_MENU,        /* 5 SETUP  -> menu   (+PHONE = exit) */
+    ACT_ENTER,       /* 6 TUNE   -> confirm */
 };
 
 /* Touch D-pad: the left half of the screen is an 8-way pad centred in the lower-left and
@@ -237,27 +241,28 @@ static int touch_mask(void)
     return m;
 }
 
-static unsigned char dp_key(int bit)
+static int dp_act(int bit)
 {
     switch (bit) {
-        case DP_UP:    return KEY_UPARROW;
-        case DP_DOWN:  return KEY_DOWNARROW;
-        case DP_LEFT:  return KEY_LEFTARROW;
-        case DP_RIGHT: return KEY_RIGHTARROW;
-        case DP_FIRE:  return KEY_FIRE;
-        case DP_USE:   return KEY_USE;
-        case DP_ENTER: return KEY_ENTER;
-        case DP_ESC:   return KEY_ESCAPE;
+        case DP_UP:    return ACT_UP;
+        case DP_DOWN:  return ACT_DOWN;
+        case DP_LEFT:  return ACT_LEFT;
+        case DP_RIGHT: return ACT_RIGHT;
+        case DP_FIRE:  return ACT_FIRE;
+        case DP_USE:   return ACT_USE;
+        case DP_ENTER: return ACT_ENTER;
+        default:       return ACT_MENU;       /* DP_ESC */
     }
-    return 0;
 }
+
+static int g_usb;          /* USB keyboards and controllers connected: touch controls are off */
 
 static void dpad_update(void)      /* diff desired vs held, emit press/release */
 {
-    int want = touch_mask(), b;
+    int want = g_usb ? 0 : touch_mask(), b;
     for (b = 1; b <= DP_LAST; b <<= 1) {
-        if ((want & b) && !(g_held & b)) push_key(1, dp_key(b));
-        else if (!(want & b) && (g_held & b)) push_key(0, dp_key(b));
+        if ((want & b) && !(g_held & b)) usb_action(dp_act(b), 1);
+        else if (!(want & b) && (g_held & b)) usb_action(dp_act(b), 0);
     }
     g_held = want;
 }
@@ -281,6 +286,11 @@ static void input_open(void)
     if (g_t < 0) g_t = open("/dev/input/event1", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (g_k >= 0) ioctl(g_k, EVIOCGRAB, 1);
     if (g_t >= 0) ioctl(g_t, EVIOCGRAB, 1);
+    if (g_k >= 0) {                /* drop key events left from before the game started */
+        struct input_event ev;
+        usleep(50000);
+        while (read(g_k, &ev, sizeof ev) == (int)sizeof ev) { }
+    }
     read_pointercal();
     /* raw abs range, fallback when /etc/pointercal is absent; prefer the multi-touch axes */
     g_abs_minx = g_abs_miny = 0; g_abs_maxx = g_abs_maxy = 1023;
@@ -316,8 +326,11 @@ static void leave(void)            /* ungrab input and exit; atexit(fb_close) re
 {
     if (g_k >= 0) ioctl(g_k, EVIOCGRAB, 0);
     if (g_t >= 0) ioctl(g_t, EVIOCGRAB, 0);
+    usb_close();
     exit(0);
 }
+
+static void dp_box(int x, int y, int w, int h, uint32_t c);
 
 static void input_poll(void)
 {
@@ -327,8 +340,8 @@ static void input_poll(void)
     /* keypad */
     while (g_k >= 0 && read(g_k, &ev, sizeof ev) == (int)sizeof ev) {
         if (ev.type == EV_KEY && ev.code >= 1 && ev.code <= 6) {
-            if (ev.value == 1) { down[ev.code] = 1; push_key(1, g_btn[ev.code]); }
-            else if (ev.value == 0) { down[ev.code] = 0; push_key(0, g_btn[ev.code]); }
+            if (ev.value == 1) { down[ev.code] = 1; usb_action(g_btn[ev.code], 1); }
+            else if (ev.value == 0) { down[ev.code] = 0; usb_action(g_btn[ev.code], 0); }
             /* value 2 (autorepeat) ignored: DOOM holds the key down itself */
         }
     }
@@ -353,6 +366,14 @@ static void input_poll(void)
                 saw_pos = 0;
             }
         }
+    }
+    {
+        int n = usb_poll(now_ms());
+        if (!n != !g_usb && n) {        /* the game does not draw over the margins: clear them */
+            dp_box(0, 0, (int)V.xres / 2 - 320, (int)V.yres, 0);
+            dp_box((int)V.xres / 2 + 320, 0, (int)V.xres / 2 - 320, (int)V.yres, 0);
+        }
+        g_usb = n;
     }
     dpad_update();
     /* universal "home" chord: hold PHONE(3)+SETUP(5) together ~0.7s to exit cleanly to the
@@ -425,14 +446,10 @@ void DG_Init(void)
 
 void DG_DrawFrame(void)
 {
-    /* Force the menu "select" binding. With no config file the engine still leaves
-     * key_menu_forward at a non-KEY_ENTER value at runtime (confirmed on the unit: menu
-     * navigation worked but nothing selected), so pin it every frame. Cheap and harmless. */
-    extern int key_menu_forward;       /* engine global, m_controls.c */
-    key_menu_forward = KEY_ENTER;
+    usb_bind_keys();           /* every frame: the engine sets its own while starting */
     input_poll();
     fb_blit();
-    draw_dpad();
+    if (!g_usb) draw_dpad();
 }
 
 void DG_SleepMs(uint32_t ms) { usleep(ms * 1000); }

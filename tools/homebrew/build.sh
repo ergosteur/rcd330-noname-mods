@@ -16,8 +16,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 OUTDIR="$ROOT/extracted/homebrew"
-TAPFLAGS="-target arm-linux-gnueabi.2.13 -mcpu=cortex_a9 -mfloat-abi=soft -O2 -g0 -Wl,-z,lazy -shared -fPIC -Wl,-soname,libhb_tap.so -Wl,-s"
-LFLAGS_BASE="-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=soft -O2 -g0 -static -Wl,-s"
+TAPFLAGS="-target arm-linux-gnueabi.2.13 -mcpu=cortex_a9 -mfloat-abi=softfp -O2 -g0 -Wl,-z,lazy -shared -fPIC -Wl,-soname,libhb_tap.so -Wl,-s"
+LFLAGS_BASE="-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=softfp -O2 -g0 -static -Wl,-s"
 LFLAGS="$LFLAGS_BASE"
 mkdir -p "$OUTDIR"
 rm -f "$OUTDIR/hb_font.h"          # left by an older build that baked the unit's font in

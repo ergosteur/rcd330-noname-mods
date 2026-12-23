@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build DOOM (ozkl/doomgeneric + tools/homebrew/apps/doom/doomgeneric_rcd330.c) into
-# extracted/doom/doom, a static ARMv7 soft-float musl binary for the unit, run as a homebrew
+# extracted/doom/doom, a static ARMv7 musl binary for the unit, run as a homebrew
 # app, and stage a complete, drive-ready app directory at extracted/homebrew-apps/doom/
 # (app, app.ini, and the freely-distributable shareware IWAD, auto-fetched). See README.md.
 #
@@ -12,12 +12,13 @@
 # its one platform file (doomgeneric_xlib.c) replaced by ours. Sound is ON via -DFEATURE_SOUND
 # and our own DG_sound_module (SFX mixed in software, played through aplay; music is a no-op)
 # in i_sound_rcd330.c. Same toolchain as the other homebrew binaries: zig, static musl,
-# cortex-a9 soft-float.
+# cortex-a9, softfp.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 SRCDIR="$ROOT/extracted/doom/doomgeneric/doomgeneric"
 PLAT="$ROOT/tools/homebrew/apps/doom/doomgeneric_rcd330.c"
 SND="$ROOT/tools/homebrew/apps/doom/i_sound_rcd330.c"
+USB="$ROOT/tools/homebrew/apps/doom/usb_input.c"
 OUT="$ROOT/extracted/doom/doom"
 [ -d "$SRCDIR" ] || { echo "no engine: run tools/homebrew/apps/doom/fetch_doomgeneric.sh first" >&2; exit 1; }
 
@@ -35,14 +36,14 @@ for o in $list; do
     [ "$c" = "doomgeneric_xlib.c" ] && continue      # replaced by our platform file
     [ -f "$SRCDIR/$c" ] && srcs+=("$SRCDIR/$c")
 done
-srcs+=("$PLAT" "$SND")
+srcs+=("$PLAT" "$USB" "$SND")
 
 # FEATURE_SOUND turns on the engine's sound-module system; our DG_sound_module (SFX via
 # aplay) and no-op DG_music_module are in i_sound_rcd330.c.
-FLAGS="-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=soft -O2 -g0 -static -Wl,-s -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -DFEATURE_SOUND"
+FLAGS="-target arm-linux-musleabi -mcpu=cortex_a9 -mfloat-abi=softfp -O2 -g0 -static -Wl,-s -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -DFEATURE_SOUND"
 echo "compiling ${#srcs[@]} sources with $("$ZIG" version) -> $OUT"
 # shellcheck disable=SC2086
-"$ZIG" cc $FLAGS -I"$ROOT/tools/homebrew/apps/doom/compat" -I"$SRCDIR" -o "$OUT" "${srcs[@]}" -lm -lpthread
+"$ZIG" cc $FLAGS -fmacro-prefix-map="$ROOT/=" -I"$ROOT/tools/homebrew/apps/doom/compat" -I"$SRCDIR" -o "$OUT" "${srcs[@]}" -lm -lpthread
 file "$OUT"
 echo "built: $OUT"
 

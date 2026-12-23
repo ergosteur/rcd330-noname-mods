@@ -7,8 +7,11 @@
  *     converted (XRGB8888 / RGB565 / 0RGB1555) to the plane.
  *   - audio piped to `aplay` (S16 stereo at the core's sample rate); blocking writes with a
  *     small buffer pace the emulator to real time.
- *   - input: touch D-pad (lower-left, drawn on screen) -> D-pad; the 6-key matrix keypad ->
- *     A / B / Start / Select; both event devices grabbed exclusively (EVIOCGRAB).
+ *   - input: a USB HID gamepad, if one is connected, is detected and used for everything
+ *     (see re-notes/usb-gamepad-8bitdo.md); otherwise touch D-pad (lower-left, drawn on
+ *     screen) -> D-pad, 6-key matrix keypad -> A / B / Start / Select. All event devices
+ *     in use are grabbed exclusively (EVIOCGRAB). The keypad's PHONE+SETUP exit chord
+ *     works either way.
  *   - exit: hold PHONE+SETUP together (~0.7s), the universal "home" chord.
  *   - battery saves: RETRO_MEMORY_SAVE_RAM is loaded from <rom>.srm beside the ROM at start
  *     and written back on exit (so Pokemon etc. keep progress).
@@ -166,6 +169,59 @@ static void read_pointercal(void)
     fclose(f);
 }
 
+/* A generic USB/HID gamepad, auto-detected by scanning for an event device whose EV_KEY
+ * bitmap includes BTN_SOUTH - any /dev/eventN except the hardcoded keypad/touch ones.
+ * See re-notes/usb-gamepad-8bitdo.md for the confirmed event codes this maps, captured
+ * from an 8BitDo Pro 2; the codes themselves are the kernel's generic gamepad convention,
+ * not specific to that one model. When found, it replaces touch and the keypad's A/B/
+ * Start/Select/Y entirely for game buttons; the keypad's PHONE+SETUP exit chord still
+ * works either way, since that's independent of which device drives the game. */
+static int g_pad_fd = -1;
+static int g_pad_hatx, g_pad_haty;
+static unsigned g_pad_raw;                /* bitmask of currently-held JOYPAD_* ids from the pad */
+
+static int pad_joypad_id(int code, int *ok)
+{
+    *ok = 1;
+    switch (code) {
+    case BTN_SOUTH:  return RETRO_DEVICE_ID_JOYPAD_A;
+    case BTN_EAST:   return RETRO_DEVICE_ID_JOYPAD_B;
+    case BTN_NORTH:  return RETRO_DEVICE_ID_JOYPAD_X;
+    case BTN_WEST:   return RETRO_DEVICE_ID_JOYPAD_Y;
+    case BTN_TL:     return RETRO_DEVICE_ID_JOYPAD_L;
+    case BTN_TR:     return RETRO_DEVICE_ID_JOYPAD_R;
+    case BTN_TL2:    return RETRO_DEVICE_ID_JOYPAD_L2;
+    case BTN_TR2:    return RETRO_DEVICE_ID_JOYPAD_R2;
+    case BTN_THUMBL: return RETRO_DEVICE_ID_JOYPAD_L3;
+    case BTN_THUMBR: return RETRO_DEVICE_ID_JOYPAD_R3;
+    case BTN_SELECT: return RETRO_DEVICE_ID_JOYPAD_SELECT;
+    case BTN_START:  return RETRO_DEVICE_ID_JOYPAD_START;
+    default: *ok = 0; return 0;
+    }
+}
+
+static int looks_like_gamepad(int fd)
+{
+    unsigned char keybits[(KEY_MAX + 8) / 8];
+    memset(keybits, 0, sizeof keybits);
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keybits), keybits) < 0) return 0;
+    return (keybits[BTN_SOUTH / 8] >> (BTN_SOUTH % 8)) & 1;
+}
+
+static int detect_gamepad(void)
+{
+    char path[32];
+    int i, fd;
+    for (i = 2; i < 16; i++) {
+        snprintf(path, sizeof path, "/dev/event%d", i);
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (looks_like_gamepad(fd)) return fd;
+        close(fd);
+    }
+    return -1;
+}
+
 static void input_open(void)
 {
     struct input_absinfo ai;
@@ -173,6 +229,8 @@ static void input_open(void)
     g_t = open("/dev/event1", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (g_k >= 0) ioctl(g_k, EVIOCGRAB, 1);
     if (g_t >= 0) ioctl(g_t, EVIOCGRAB, 1);
+    g_pad_fd = detect_gamepad();
+    if (g_pad_fd >= 0) ioctl(g_pad_fd, EVIOCGRAB, 1);
     read_pointercal();
     g_abs_minx = g_abs_miny = 0; g_abs_maxx = g_abs_maxy = 1023;
     if (g_t >= 0 && ioctl(g_t, EVIOCGABS(ABS_MT_POSITION_X), &ai) == 0 && ai.maximum > ai.minimum) { g_abs_minx = ai.minimum; g_abs_maxx = ai.maximum; }
@@ -232,7 +290,7 @@ static unsigned touch_dpad(void)
     return m;
 }
 
-static int g_want_quit;
+static int g_want_quit, g_debug;        /* env HB_RETRO_DEBUG: key events on stderr */
 static void leave(void);
 
 /* called by the core each frame (RETRO_ENVIRONMENT input_poll) */
@@ -241,7 +299,10 @@ static void input_poll_cb(void)
     struct input_event ev;
     static long long chord_t0;
     while (g_k >= 0 && read(g_k, &ev, sizeof ev) == (int)sizeof ev) {
-        if (ev.type == EV_KEY && ev.code >= 1 && ev.code <= 6 && ev.value < 2) g_down[ev.code] = (unsigned char)ev.value;
+        if (ev.type == EV_KEY && ev.code >= 1 && ev.code <= 6 && ev.value < 2) {
+            g_down[ev.code] = (unsigned char)ev.value;
+            if (g_debug) fprintf(stderr, "retro: key %u %d at %lld\n", ev.code, ev.value, now_ms());
+        }
     }
     {
         static int slot, saw_pos, explicit_mode, was_down;
@@ -261,22 +322,39 @@ static void input_poll_cb(void)
         }
     }
     g_dpad = touch_dpad();
-    /* build the joypad bitmask. Keypad (holdable while the touch d-pad moves):
-     *   1 RADIO = Select   2 MEDIA = Start   3 PHONE = B   4 APP = A   6 TUNE = Y
-     *   5 SETUP reserved for the exit chord. Right-margin touch buttons add X / L / R (and a
-     *   second Y), for SNES/GBA which have more buttons than the keypad can hold. */
-    g_pad = 0;
-    if (g_dpad & DP_UP)    g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_UP;
-    if (g_dpad & DP_DOWN)  g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
-    if (g_dpad & DP_LEFT)  g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_LEFT;
-    if (g_dpad & DP_RIGHT) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
-    if (g_down[1]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_SELECT;
-    if (g_down[2]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_START;
-    if (g_down[3]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_B;
-    if (g_down[4]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_A;
-    if (g_down[6]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_Y;
-    g_pad |= touch_buttons();
-    /* exit: PHONE(3)+SETUP(5) held ~0.7s */
+    if (g_pad_fd >= 0) {
+        int ok;
+        while (read(g_pad_fd, &ev, sizeof ev) == (int)sizeof ev) {
+            if (ev.type == EV_KEY) {
+                int id = pad_joypad_id(ev.code, &ok);
+                if (ok) { if (ev.value) g_pad_raw |= 1u << id; else g_pad_raw &= ~(1u << id); }
+            } else if (ev.type == EV_ABS && ev.code == ABS_HAT0X) g_pad_hatx = ev.value;
+            else if (ev.type == EV_ABS && ev.code == ABS_HAT0Y) g_pad_haty = ev.value;
+        }
+        /* a connected gamepad replaces touch and the keypad's game buttons entirely */
+        g_pad = g_pad_raw;
+        if (g_pad_hatx < 0) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_LEFT;
+        if (g_pad_hatx > 0) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+        if (g_pad_haty < 0) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_UP;
+        if (g_pad_haty > 0) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
+    } else {
+        /* build the joypad bitmask. Keypad (holdable while the touch d-pad moves):
+         *   1 RADIO = Select   2 MEDIA = Start   3 PHONE = B   4 APP = A   6 TUNE = Y
+         *   5 SETUP reserved for the exit chord. Right-margin touch buttons add X / L / R (and a
+         *   second Y), for SNES/GBA which have more buttons than the keypad can hold. */
+        g_pad = 0;
+        if (g_dpad & DP_UP)    g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_UP;
+        if (g_dpad & DP_DOWN)  g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
+        if (g_dpad & DP_LEFT)  g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_LEFT;
+        if (g_dpad & DP_RIGHT) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+        if (g_down[1]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_SELECT;
+        if (g_down[2]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_START;
+        if (g_down[3]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_B;
+        if (g_down[4]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_A;
+        if (g_down[6]) g_pad |= 1u << RETRO_DEVICE_ID_JOYPAD_Y;
+        g_pad |= touch_buttons();
+    }
+    /* exit: PHONE(3)+SETUP(5) held ~0.7s, same chord regardless of which device drives the game */
     if (g_down[3] && g_down[5]) { long long t = now_ms(); if (!chord_t0) chord_t0 = t; else if (t - chord_t0 >= 700) g_want_quit = 1; }
     else chord_t0 = 0;
 }
@@ -291,6 +369,7 @@ static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, un
 static void draw_dpad(void)
 {
     const int s = DPAD_AS, g = DPAD_GAP, hub = DPAD_AS / 2 - 2;
+    if (g_pad_fd >= 0) return;            /* a real controller is driving input; nothing to show */
     box(DPAD_CX - hub, DPAD_CY - hub, hub*2, hub*2, 0x20,0x28,0x28);
     box(DPAD_CX - g - s, DPAD_CY - s/2, s, s, (g_dpad&DP_LEFT)?0xff:0x38, (g_dpad&DP_LEFT)?0xc0:0x40, (g_dpad&DP_LEFT)?0x20:0x40);
     box(DPAD_CX + g,     DPAD_CY - s/2, s, s, (g_dpad&DP_RIGHT)?0xff:0x38, (g_dpad&DP_RIGHT)?0xc0:0x40, (g_dpad&DP_RIGHT)?0x20:0x40);
@@ -313,11 +392,23 @@ static pid_t g_aplay = -1;
 static unsigned g_arate;             /* core sample rate */
 static long long g_acap, g_awritten, g_astart;   /* buffer capacity + frames written + t0, for occupancy */
 static retro_audio_buffer_status_callback_t g_abuf_cb;   /* core's auto-frameskip signal (snes9x2005) */
+/* Optional output-side downsampling (HB_RETRO_AUDIO_DIV=<n>, e.g. 2 for 44100 -> 22050):
+ * averages every n input frames into one output frame before it reaches the aplay pipe.
+ * Lowers the audio pipeline's own CPU/bandwidth cost without touching video timing at all,
+ * unlike frameskip - for a core whose real bottleneck turns out to be audio, not video (see
+ * re-notes/libretro-emulators.md). Frame-accurate and stateful across audio_batch_cb calls. */
+static unsigned g_adiv = 1;
+static long g_asum[2]; static unsigned g_acount;
 static void audio_open(unsigned rate)
 {
     int pfd[2];
     char r[16];
-    g_arate = rate ? rate : 44100;
+    const char *div = getenv("HB_RETRO_AUDIO_DIV");
+    unsigned out_rate;
+    g_adiv = (div && atoi(div) > 1) ? (unsigned)atoi(div) : 1;
+    rate = rate ? rate : 44100;
+    out_rate = rate / g_adiv;
+    g_arate = out_rate;
     g_acap = 8192 / 4 + (long long)g_arate * 120 / 1000;   /* pipe (2048 frames) + aplay -B 120ms */
     if (pipe(pfd) != 0) return;
     fcntl(pfd[1], F_SETPIPE_SZ, 8192);
@@ -326,7 +417,7 @@ static void audio_open(unsigned rate)
         const char *dev = getenv("HB_RETRO_ADEV");
         if (!dev || !dev[0]) dev = "plughw:0,2";
         dup2(pfd[0], 0); close(pfd[0]); close(pfd[1]);
-        snprintf(r, sizeof r, "%u", rate ? rate : 44100);
+        snprintf(r, sizeof r, "%u", out_rate);
         execlp("aplay", "aplay", "-q", "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", r,
                "-B", "120000", "-F", "30000", "-D", dev, (char *)NULL);
         _exit(127);
@@ -335,16 +426,39 @@ static void audio_open(unsigned rate)
     if (g_aplay > 0) { g_apipe = pfd[1]; signal(SIGPIPE, SIG_IGN); }
     else { close(pfd[1]); }
 }
-static size_t audio_batch_cb(const int16_t *data, size_t frames)
+static void audio_write_frame(int16_t l, int16_t r)
 {
-    const char *p = (const char *)data; size_t left = frames * 4;   /* S16 stereo */
+    int16_t s[2] = { l, r };
+    const char *p = (const char *)s; size_t left = 4;
     while (g_apipe >= 0 && left) {
         ssize_t n = write(g_apipe, p, left);
         if (n <= 0) break;
         p += n; left -= (size_t)n;
     }
     if (!g_astart) g_astart = now_ms();
-    g_awritten += (long long)frames;
+    g_awritten++;
+}
+static size_t audio_batch_cb(const int16_t *data, size_t frames)
+{
+    size_t i;
+    if (g_adiv == 1) {
+        const char *p = (const char *)data; size_t left = frames * 4;   /* S16 stereo */
+        while (g_apipe >= 0 && left) {
+            ssize_t n = write(g_apipe, p, left);
+            if (n <= 0) break;
+            p += n; left -= (size_t)n;
+        }
+        if (!g_astart) g_astart = now_ms();
+        g_awritten += (long long)frames;
+        return frames;
+    }
+    for (i = 0; i < frames; i++) {
+        g_asum[0] += data[2 * i]; g_asum[1] += data[2 * i + 1];
+        if (++g_acount == g_adiv) {
+            audio_write_frame((int16_t)(g_asum[0] / (long)g_adiv), (int16_t)(g_asum[1] / (long)g_adiv));
+            g_asum[0] = g_asum[1] = 0; g_acount = 0;
+        }
+    }
     return frames;
 }
 static void audio_sample_cb(int16_t l, int16_t r) { int16_t s[2] = { l, r }; audio_batch_cb(s, 1); }
@@ -426,14 +540,19 @@ static bool environ_cb(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_GET_VARIABLE:
         /* back core options with env vars (set per game in app.ini env=): a core option
          * "<key>" is overridden by the env var "HB_RV_<key>", e.g. HB_RV_vbanext_frameskip=2
-         * or HB_RV_snes9x_2005_frameskip=auto. Unset -> NULL -> the core uses its default. */
+         * or HB_RV_snes9x_2005_frameskip=auto. Unset -> NULL -> the core uses its default.
+         * Returning true with a NULL value violates the libretro environ contract - a core
+         * is free to assume a true return means a real string and strcmp() it unchecked
+         * (FCEUmm/NES does exactly this and segfaults on the NULL); return false instead
+         * when there is nothing to give it. */
         if (data) {
             struct retro_variable *v = data;
             static char nm[128];
             snprintf(nm, sizeof nm, "HB_RV_%s", v->key ? v->key : "");
             v->value = getenv(nm);
+            return v->value != NULL;
         }
-        return 1;
+        return 0;
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
         if (data) { static int first = 1; *(bool *)data = first; first = 0; }   /* read once at start */
         return 1;
@@ -486,6 +605,7 @@ static void leave(void)
     save_ram();
     if (g_k >= 0) ioctl(g_k, EVIOCGRAB, 0);
     if (g_t >= 0) ioctl(g_t, EVIOCGRAB, 0);
+    if (g_pad_fd >= 0) ioctl(g_pad_fd, EVIOCGRAB, 0);
     exit(0);
 }
 
@@ -498,6 +618,7 @@ int main(int argc, char **argv)
     long long period_ms, next;
     size_t dot;
 
+    g_debug = getenv("HB_RETRO_DEBUG") != NULL;
     if (argc < 2) { fprintf(stderr, "usage: %s <rom>\n", argv[0]); return 2; }
     fp = fopen(argv[1], "rb");
     if (!fp) { fprintf(stderr, "cannot open rom %s\n", argv[1]); return 1; }
@@ -538,7 +659,7 @@ int main(int argc, char **argv)
     for (;;) {
         if (g_abuf_cb) { unsigned occ = audio_occupancy(); g_abuf_cb(true, occ, occ < 25); }
         retro_run();
-        if (g_want_quit) leave();
+        if (g_want_quit) { if (g_debug) fprintf(stderr, "retro: exit chord at %lld\n", now_ms()); leave(); }
         next += period_ms;                           /* frame cap backup (audio paces primarily) */
         { long long d = next - now_ms(); if (d > 0 && d < 100) usleep((useconds_t)d * 1000); else if (d <= -100) next = now_ms(); }
     }
