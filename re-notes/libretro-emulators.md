@@ -82,6 +82,15 @@ gpSP's extra build flags (`platform=unix CPU_ARCH=arm HAVE_DYNAREC=1` in
 `build_cores.sh`) are needed because the build host is x86-64: without them gpSP
 auto-detects the build host's architecture and selects the wrong dynarec backend.
 
+## softfp, and a compiler crash on NEON code (2026-12-23)
+
+Host and cores are built with `-mfloat-abi=softfp`: the calling convention of soft float, with
+the unit's floating point unit in use. With NEON enabled that way, zig 0.17 crashes in
+libretro-common's `rvp8.c` ("Do not know how to split this operator's operand"), a video reader
+FCEUmm compiles but does not use. `build_cores.sh` therefore undefines `__ARM_NEON` and
+`__ARM_NEON__`, which selects the plain C code. The speed gain has not been measured, and these
+builds have not been run on a unit yet.
+
 ## Core-option mechanism
 
 The host backs core options with env vars: a core option `<key>` is overridden by the env

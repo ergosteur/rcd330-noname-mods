@@ -83,7 +83,7 @@ client has run on a real unit yet.
 
 ## Build note: this app cannot use the usual static-musl homebrew toolchain
 
-Every other homebrew app in this project is built static ARMv7 musl soft-float
+Every other homebrew app in this project is built static ARMv7 musl
 specifically to avoid depending on the unit's old glibc (see
 `tools/homebrew/app-template/README.md`). `libvmf_client.so` is itself linked
 against that same old glibc (confirmed from `vmf_rcv`/`vmf_send`'s own dynamic

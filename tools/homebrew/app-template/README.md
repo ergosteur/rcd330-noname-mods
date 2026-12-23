@@ -64,8 +64,8 @@ launcher from any app. There are two cases:
 
 ## Notes
 
-- **Target/ABI:** static, musl, ARMv7 soft-float (`-target arm-linux-musleabi
-  -mcpu=cortex_a9 -mfloat-abi=soft -static`), built with zig. Static so it does not depend
+- **Target/ABI:** static, musl, ARMv7 (`-target arm-linux-musleabi
+  -mcpu=cortex_a9 -mfloat-abi=softfp -static`; `softfp` uses the floating point unit), built with zig. Static so it does not depend
   on the unit's old glibc.
 - **Privilege:** apps run with the launcher's privileges (root on the unit — the Network
   entry does `insmod`), so a shell-tool app can touch `/sys`, load modules, etc.
